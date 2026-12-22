@@ -21,14 +21,16 @@ summary{cursor:pointer;font-weight:700;margin:12px 0}
 .ligne{background:var(--carte);border-left:8px solid var(--auto);border-radius:6px;padding:10px 12px;margin:8px 0}
 .ligne.nat{border-color:var(--nat)}
 .min{display:block;font-size:1.4rem;font-weight:800;margin:4px 0}
+button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;background:var(--auto);color:#fff;font:700 1rem Overpass,system-ui,sans-serif;text-decoration:none;margin:4px 0}
+#go{width:100%;margin-top:10px}
 .avis{border:2px dashed var(--bord);padding:8px 12px;border-radius:6px}
 </style>
 </head>
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 2</small></p>
-<p class="avis">Version d’essai : les distances, durées et péages ci-dessous sont <strong>inventés</strong>.</p>
+<p><small>Version 3</small></p>
+<p class="avis">Distances et durées : IGN, sans trafic en direct. <strong>Les péages sont à saisir</strong> pour chaque trajet avec autoroute.</p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
 <label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
@@ -38,17 +40,14 @@ summary{cursor:pointer;font-weight:700;margin:12px 0}
 <label>Consommation nationale (L/100 km)<input id="cn" type="number" step="0.1" min="0" value="4.4"></label>
 <label>Consommation autoroute (L/100 km)<input id="ca" type="number" step="0.1" min="0" value="5.4"></label>
 </details>
+<button id="go">Calculer les trajets</button>
+<p id="etat" role="status"></p>
 <div id="synthese"></div>
 <h2>Tous les trajets</h2>
 <div id="liste"></div>
 </main>
 <script>
-// Exemples fictifs : km nationale, km autoroute, minutes, péage en euros
-const trajets=[
- {nom:"Surtout autoroute",kn:25,ka:125,min:105,peage:13.5},
- {nom:"Mixte",kn:70,ka:70,min:120,peage:6},
- {nom:"Sans autoroute",kn:135,ka:0,min:150,peage:0}
-];
+let trajets=[];
 const ids=["prix","cn","ca","seuil"];
 const $=id=>document.getElementById(id);
 const euros=v=>v.toFixed(2).replace(".",",")+" €";
@@ -60,7 +59,13 @@ function carte(titre,t){
 }
 function calculer(){
   const [prix,cn,ca,seuil]=ids.map(i=>Math.max(0,parseFloat($(i).value)||0));
-  const r=trajets.map(t=>({...t,cout:(t.kn*cn+t.ka*ca)/100*prix+t.peage}));
+  if(!trajets.length){$("synthese").innerHTML="";$("liste").innerHTML="";return}
+  const r=trajets.map(t=>({...t,cout:(t.kn*cn+t.ka*ca)/100*prix+(t.peage||0)}));
+  if(r.some(t=>t.ka>0&&t.peage===null)){
+    $("synthese").innerHTML="<p><strong>Saisis les péages ci-dessous pour comparer.</strong></p>";
+    $("liste").innerHTML=r.map(t=>bloc(t,`${t.kn.toFixed(0)} km de route, ${t.ka.toFixed(0)} km d’autoroute, ${duree(t.min)}`)).join("");
+    return;
+  }
   const eco=[...r].sort((a,b)=>a.cout-b.cout||a.min-b.min)[0];
   const vite=[...r].sort((a,b)=>a.min-b.min||a.cout-b.cout)[0];
   // Conseillé : le meilleur total quand chaque minute vaut au plus le seuil
@@ -77,14 +82,65 @@ function calculer(){
       :`+${euros(sup)} sans gagner de temps`;
     const d=t.cout-conseil.cout, m=t.min-conseil.min;
     const ecart=t===conseil?"Trajet conseillé":`Face au conseillé : ${d>=0?"+":"−"}${euros(Math.abs(d))}, ${m>=0?"+":"−"}${Math.abs(m)} min`;
-    return `<div class="ligne ${t.ka?"":"nat"}"><strong>${t.nom}</strong><br>${euros(t.cout)}, ${duree(t.min)}<br>${info}<br><small>${ecart}</small></div>`;
+    return bloc(t,`${euros(t.cout)}, ${duree(t.min)} (${(t.kn+t.ka).toFixed(0)} km)<br>${info}<br><small>${ecart}</small>`);
   }).join("");
 }
+function bloc(t,texte){
+  const k=trajets.findIndex(x=>x.nom===t.nom), x=trajets[k];
+  const peage=x.ka>0?`<label>Péage (€)<input type="number" step="0.1" min="0" data-k="${k}" value="${x.peage??""}"></label>`:"";
+  const pts=x.points.map((p,i)=>`<li>${p.nom}<br><a class="waze" href="https://waze.com/ul?ll=${p.c[1]},${p.c[0]}&navigate=yes" target="_blank">Ouvrir dans Waze</a><br><small>Roole Map : ${p.c[1].toFixed(5)}, ${p.c[0].toFixed(5)}</small></li>`).join("");
+  return `<div class="ligne ${x.ka?"":"nat"}"><strong>${x.nom}</strong><br>${texte}${peage}<details><summary>Points à saisir</summary><ol>${pts}</ol></details></div>`;
+}
+async function json(url){
+  const r=await fetch(url);
+  if(!r.ok) throw new Error("le service IGN a répondu "+r.status);
+  return r.json();
+}
+async function lieu(q){
+  const d=await json("https://data.geopf.fr/geocodage/search?limit=1&q="+encodeURIComponent(q));
+  if(!d.features?.length) throw new Error("lieu introuvable : "+q);
+  return {c:d.features[0].geometry.coordinates,nom:d.features[0].properties.label};
+}
+async function route(nom,a,b,opt,sans){
+  const p=new URLSearchParams({resource:"bdtopo-osrm",start:a.c.join(),end:b.c.join(),profile:"car",optimization:opt,getSteps:"true",geometryFormat:"geojson",distanceUnit:"kilometer",timeUnit:"minute"});
+  if(sans) p.set("constraints",JSON.stringify({constraintType:"banned",key:"wayType",operator:"=",value:"autoroute"}));
+  const d=await json("https://data.geopf.fr/navigation/itineraire?"+p);
+  let ka=0, avant=false, dernier=null;
+  const points=[{nom:"Départ : "+a.nom,c:a.c}];
+  for(const s of d.portions.flatMap(x=>x.steps)){
+    const num=s.attributes?.name?.cpx_numero||"", auto=/^A\s?\d/.test(num);
+    if(auto) ka+=s.distance;
+    if(auto&&!avant) points.push({nom:"Entrée sur l’autoroute "+num,c:s.geometry.coordinates[0]});
+    if(!auto&&avant) points.push({nom:"Sortie de l’autoroute "+dernier,c:s.geometry.coordinates[0]});
+    avant=auto; if(auto) dernier=num;
+  }
+  if(!ka){const g=d.geometry.coordinates;points.push({nom:"Point de passage à mi-chemin",c:g[Math.floor(g.length/2)]})}
+  points.push({nom:"Arrivée : "+b.nom,c:b.c});
+  return {nom,ka,kn:Math.max(0,d.distance-ka),min:Math.round(d.duration),peage:null,points};
+}
+$("go").addEventListener("click",async()=>{
+  $("go").disabled=true;$("etat").textContent="Calcul en cours…";trajets=[];calculer();
+  try{
+    const a=await lieu($("depart").value), b=await lieu($("arrivee").value);
+    const res=[];
+    for(const [n,o,sans] of [["Le plus rapide","fastest",false],["Le plus court","shortest",false],["Sans autoroute","fastest",true]]){
+      const t=await route(n,a,b,o,sans);
+      if(!res.some(x=>Math.abs(x.kn+x.ka-t.kn-t.ka)<0.5&&Math.abs(x.min-t.min)<2)) res.push(t);
+    }
+    trajets=res;$("etat").textContent=`${a.nom} → ${b.nom}`;calculer();
+  }catch(e){$("etat").textContent="Échec du calcul : "+e.message+". Envoie-moi ce message."}
+  $("go").disabled=false;
+});
+$("liste").addEventListener("change",e=>{
+  const k=e.target.dataset.k;
+  if(k===undefined) return;
+  trajets[k].peage=e.target.value===""?null:Math.max(0,+e.target.value);
+  calculer();
+});
 ids.forEach(i=>$(i).addEventListener("input",()=>{
   try{localStorage.setItem(i,$(i).value)}catch(e){}
   calculer();
 }));
-calculer();
 </script>
 </body>
 </html>
