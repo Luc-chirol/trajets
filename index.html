@@ -30,13 +30,15 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 .ligne .totaux{font-weight:400}
 .gps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .gps a.waze{text-align:center}
+#tri label{display:inline-block;margin-left:12px;font-weight:700}
+#tri input{width:auto}
 .avis{border:2px dashed var(--bord);padding:8px 12px;border-radius:6px}
 </style>
 </head>
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 6</small></p>
+<p><small>Version 7</small></p>
 <p class="avis">Distances et durées : IGN, sans trafic en direct. <strong>Les péages sont à saisir</strong> pour chaque trajet avec autoroute.</p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
@@ -51,7 +53,7 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <p id="etat" role="status"></p>
 <div id="synthese"></div>
 <h2>Tous les trajets</h2>
-<label>Trier par <select id="tri"><option value="prix">Prix</option><option value="temps">Temps</option></select></label>
+<div id="tri">Trier par <label><input type="radio" name="tri" value="prix" checked> Prix</label> <label><input type="radio" name="tri" value="temps"> Temps</label></div>
 <div id="liste"></div>
 </main>
 <script>
@@ -69,13 +71,16 @@ function totaux(min,prix,libelle){
 function carte(titre,t){
   return `<div class="panneau ${t.ka?"":"nat"}">${titre}<b>${t.nom}</b>${totaux(t.min,t.cout,"Prix total")}</div>`;
 }
+function ordre(a,b){
+  return document.querySelector('[name="tri"]:checked').value==="temps"?a.min-b.min||a.cout-b.cout:a.cout-b.cout||a.min-b.min;
+}
 function calculer(){
   const [prix,cn,ca,seuil]=ids.map(i=>Math.max(0,parseFloat($(i).value)||0));
   if(!trajets.length){$("synthese").innerHTML="";$("liste").innerHTML="";return}
   const r=trajets.map(t=>({...t,cout:(t.kn*cn+t.ka*ca)/100*prix+(t.peage||0)}));
   if(r.some(t=>t.ka>0&&t.peage===null)){
     $("synthese").innerHTML="<p><strong>Saisis les péages ci-dessous pour comparer.</strong></p>";
-    if($("tri").value==="temps") r.sort((a,b)=>a.min-b.min);
+    r.sort(ordre);
     $("liste").innerHTML=r.map(t=>bloc(t,`${t.kn.toFixed(0)} km de route, ${t.ka.toFixed(0)} km d’autoroute`)).join("");
     return;
   }
@@ -87,7 +92,7 @@ function calculer(){
     (eco===vite?carte("Meilleur choix : le moins cher et le plus rapide",eco)
       :carte("Le moins cher",eco)+carte("Le plus rapide",vite))
     +`<p><strong>Conseillé avec ton seuil : ${conseil.nom}</strong></p>`;
-  $("liste").innerHTML=r.sort((a,b)=>$("tri").value==="temps"?a.min-b.min:a.cout-b.cout).map(t=>{
+  $("liste").innerHTML=r.sort(ordre).map(t=>{
     const gain=eco.min-t.min, sup=t.cout-eco.cout;
     const prixMin=gain>0?sup/gain:null;
     const info=t===eco?"Référence : le moins cher"
@@ -103,9 +108,14 @@ function bloc(t,texte,marque=""){
   const manque=x.ka>0&&x.peage===null;
   const total=totaux(x.min,coutBase(x)+(x.peage||0),manque?"Carburant seul, péage à ajouter":"Prix total");
   const peage=x.ka>0?`<label>Péage (€)<input type="number" step="0.1" min="0" data-k="${k}" value="${x.peage??""}"></label>`:"";
-  const pts=x.points.map((p,i)=>`<li>${p.nom}<br><div class="gps"><a class="waze" href="https://waze.com/ul?ll=${p.c[1]},${p.c[0]}&navigate=yes" target="_blank">Waze</a><a class="waze" href="geo:${p.c[1]},${p.c[0]}?q=${p.c[1]},${p.c[0]}">Roole Map (essai)</a></div><small>Coordonnées : ${p.c[1].toFixed(5)}, ${p.c[0].toFixed(5)}</small></li>`).join("");
+  const ll=p=>p.c[1]+","+p.c[0];
+  const milieu=x.points.slice(1,-1);
+  const etapes=milieu.length<=3?milieu:[0,1,2].map(i=>milieu[Math.round(i*(milieu.length-1)/2)]);
+  const maps="https://www.google.com/maps/dir/?"+new URLSearchParams({api:"1",origin:ll(x.points[0]),destination:ll(x.points.at(-1)),waypoints:etapes.map(ll).join("|"),travelmode:"driving"});
+  const entier=`<p><a class="waze" href="${maps}" target="_blank">Trajet complet dans Google Maps</a>${milieu.length>3?"<br><small>Seulement 3 étapes sur "+milieu.length+" sont envoyées.</small>":""}</p>`;
+  const pts=x.points.map((p,i)=>`<li>${p.nom}<br>${i?`<div class="gps"><a class="waze" href="https://waze.com/ul?ll=${p.c[1]},${p.c[0]}&navigate=yes" target="_blank">Waze</a><a class="waze" href="geo:${p.c[1]},${p.c[0]}?q=${p.c[1]},${p.c[0]}">Roole Map (essai)</a></div>`:""}<small>Coordonnées : ${p.c[1].toFixed(5)}, ${p.c[0].toFixed(5)}</small></li>`).join("");
   const etat=n=>ouverts.has(n)?"open":"";
-  return `<details class="ligne ${x.ka?"":"nat"}" data-n="${x.nom}" ${etat(x.nom)}><summary>${marque}${x.nom}${total}</summary>${texte}${peage}<details data-n="p${x.nom}" ${etat("p"+x.nom)}><summary>Points à saisir (Waze, Roole Map)</summary><ol>${pts}</ol></details></details>`;
+  return `<details class="ligne ${x.ka?"":"nat"}" data-n="${x.nom}" ${etat(x.nom)}><summary>${marque}${x.nom}${total}</summary>${texte}${peage}${entier}<details data-n="p${x.nom}" ${etat("p"+x.nom)}><summary>Points à saisir (Waze, Roole Map)</summary><ol>${pts}</ol></details></details>`;
 }
 async function json(url){
   const r=await fetch(url);
