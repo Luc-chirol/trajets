@@ -29,7 +29,7 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 3</small></p>
+<p><small>Version 4</small></p>
 <p class="avis">Distances et durées : IGN, sans trafic en direct. <strong>Les péages sont à saisir</strong> pour chaque trajet avec autoroute.</p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
@@ -82,7 +82,7 @@ function calculer(){
       :`+${euros(sup)} sans gagner de temps`;
     const d=t.cout-conseil.cout, m=t.min-conseil.min;
     const ecart=t===conseil?"Trajet conseillé":`Face au conseillé : ${d>=0?"+":"−"}${euros(Math.abs(d))}, ${m>=0?"+":"−"}${Math.abs(m)} min`;
-    return bloc(t,`${euros(t.cout)}, ${duree(t.min)} (${(t.kn+t.ka).toFixed(0)} km)<br>${info}<br><small>${ecart}</small>`);
+    return bloc(t,`${euros(t.cout)}, ${duree(t.min)} (${(t.kn+t.ka).toFixed(0)} km, dont ${t.ka.toFixed(0)} km d’autoroute)<br>${info}<br><small>${ecart}</small>`);
   }).join("");
 }
 function bloc(t,texte){
@@ -96,6 +96,20 @@ async function json(url){
   if(!r.ok) throw new Error("le service IGN a répondu "+r.status);
   return r.json();
 }
+const coutBase=t=>{const [prix,cn,ca]=ids.map(i=>+$(i).value||0);return (t.kn*cn+t.ka*ca)/100*prix};
+const domine=(x,y)=>y.ka===0&&y.min<=x.min&&coutBase(y)<=coutBase(x)&&y!==x;
+const proche=(x,y)=>Math.abs(x.min-y.min)<5&&Math.abs(x.ka-y.ka)<8&&Math.abs(x.kn-y.kn)<8;
+function trier(liste){
+  const u=[];
+  for(const t of liste) if(!u.some(x=>proche(x,t))) u.push(t);
+  const r=u.filter(x=>!u.some(y=>domine(x,y))).sort((a,b)=>a.min-b.min);
+  if(r.length<=6) return r;
+  return [0,1,2,3,4,5].map(i=>r[Math.round(i*(r.length-1)/5)]);
+}
+function joindre(x,y,p,nom){
+  return {nom,ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
+    points:[...x.points.slice(0,-1),{nom:"Changement de mode",c:p},...y.points.slice(1)]};
+}
 async function lieu(q){
   const d=await json("https://data.geopf.fr/geocodage/search?limit=1&q="+encodeURIComponent(q));
   if(!d.features?.length) throw new Error("lieu introuvable : "+q);
@@ -108,12 +122,16 @@ async function route(nom,a,b,opt,sans){
   let ka=0, avant=false, dernier=null;
   const points=[{nom:"Départ : "+a.nom,c:a.c}];
   for(const s of d.portions.flatMap(x=>x.steps)){
-    const num=s.attributes?.name?.cpx_numero||"", auto=/^A\s?\d/.test(num);
+    const textes=JSON.stringify(s.attributes||{}).match(/"[^"]*"/g)||[];
+    const trouve=textes.join(" ").match(/["\s\/;]A ?\d{1,4}(?=["\s\/;])/);
+    const vite=s.duration>0&&s.distance/(s.duration/60)>88;
+    const auto=!!trouve||vite, num=trouve?trouve[0].slice(1):"";
     if(auto) ka+=s.distance;
     if(auto&&!avant) points.push({nom:"Entrée sur l’autoroute "+num,c:s.geometry.coordinates[0]});
     if(!auto&&avant) points.push({nom:"Sortie de l’autoroute "+dernier,c:s.geometry.coordinates[0]});
     avant=auto; if(auto) dernier=num;
   }
+  if(ka<2){points.splice(1);ka=0}
   if(!ka){const g=d.geometry.coordinates;points.push({nom:"Point de passage à mi-chemin",c:g[Math.floor(g.length/2)]})}
   points.push({nom:"Arrivée : "+b.nom,c:b.c});
   return {nom,ka,kn:Math.max(0,d.distance-ka),min:Math.round(d.duration),peage:null,points};
@@ -123,11 +141,25 @@ $("go").addEventListener("click",async()=>{
   try{
     const a=await lieu($("depart").value), b=await lieu($("arrivee").value);
     const res=[];
-    for(const [n,o,sans] of [["Le plus rapide","fastest",false],["Le plus court","shortest",false],["Sans autoroute","fastest",true]]){
-      const t=await route(n,a,b,o,sans);
-      if(!res.some(x=>Math.abs(x.kn+x.ka-t.kn-t.ka)<0.5&&Math.abs(x.min-t.min)<2)) res.push(t);
+    for(const [n,o,sans] of [["Le plus rapide","fastest",false],["Le plus court","shortest",false],["Sans autoroute","fastest",true]])
+      res.push(await route(n,a,b,o,sans));
+    const pivots=res[0].points.slice(1,-1).filter(p=>/autoroute/.test(p.nom)).slice(0,6);
+    let k=0;
+    for(const p of pivots){
+      $("etat").textContent=`Essai des combinaisons… ${++k}/${pivots.length}`;
+      const m={nom:p.nom,c:p.c};
+      for(const sansAvant of [false,true]){
+        try{
+          const x=await route("",a,m,"fastest",sansAvant), y=await route("",m,b,"fastest",!sansAvant);
+          res.push(joindre(x,y,p.c,"Mixte"));
+        }catch(e){}
+        await new Promise(f=>setTimeout(f,300));
+      }
     }
-    trajets=res;$("etat").textContent=`${a.nom} → ${b.nom}`;calculer();
+    const gardes=trier(res);
+    let n=0;
+    gardes.forEach(t=>{if(t.nom==="Mixte") t.nom="Mixte "+(++n)});
+    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`;calculer();
   }catch(e){$("etat").textContent="Échec du calcul : "+e.message+". Envoie-moi ce message."}
   $("go").disabled=false;
 });
