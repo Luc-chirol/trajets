@@ -20,21 +20,23 @@ summary{cursor:pointer;font-weight:700;margin:12px 0}
 .panneau b{display:block;font-size:1.5rem;font-weight:800}
 .ligne{background:var(--carte);border-left:8px solid var(--auto);border-radius:6px;padding:10px 12px;margin:8px 0}
 .ligne.nat{border-color:var(--nat)}
+.min{display:block;font-size:1.4rem;font-weight:800;margin:4px 0}
 .avis{border:2px dashed var(--bord);padding:8px 12px;border-radius:6px}
 </style>
 </head>
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
+<p><small>Version 2</small></p>
 <p class="avis">Version d’essai : les distances, durées et péages ci-dessous sont <strong>inventés</strong>.</p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
+<label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
 <details>
 <summary>Réglages</summary>
 <label>Carburant (€/L)<input id="prix" type="number" step="0.01" min="0" value="1.90"></label>
 <label>Consommation nationale (L/100 km)<input id="cn" type="number" step="0.1" min="0" value="4.4"></label>
 <label>Consommation autoroute (L/100 km)<input id="ca" type="number" step="0.1" min="0" value="5.4"></label>
-<label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
 </details>
 <div id="synthese"></div>
 <h2>Tous les trajets</h2>
@@ -69,10 +71,13 @@ function calculer(){
     +`<p><strong>Conseillé avec ton seuil : ${conseil.nom}</strong></p>`;
   $("liste").innerHTML=r.sort((a,b)=>a.cout-b.cout).map(t=>{
     const gain=eco.min-t.min, sup=t.cout-eco.cout;
+    const prixMin=gain>0?sup/gain:null;
     const info=t===eco?"Référence : le moins cher"
-      :gain>0?`+${euros(sup)} pour ${gain} min gagnées, soit ${euros(sup/gain)} par minute`
+      :gain>0?`<span class="min">${euros(prixMin)} par minute gagnée</span>${prixMin<=seuil?"✅ Sous ton seuil":"❌ Au-dessus de ton seuil"} (+${euros(sup)} pour ${gain} min)`
       :`+${euros(sup)} sans gagner de temps`;
-    return `<div class="ligne ${t.ka?"":"nat"}"><strong>${t.nom}</strong><br>${euros(t.cout)}, ${duree(t.min)}<br><small>${info}</small></div>`;
+    const d=t.cout-conseil.cout, m=t.min-conseil.min;
+    const ecart=t===conseil?"Trajet conseillé":`Face au conseillé : ${d>=0?"+":"−"}${euros(Math.abs(d))}, ${m>=0?"+":"−"}${Math.abs(m)} min`;
+    return `<div class="ligne ${t.ka?"":"nat"}"><strong>${t.nom}</strong><br>${euros(t.cout)}, ${duree(t.min)}<br>${info}<br><small>${ecart}</small></div>`;
   }).join("");
 }
 ids.forEach(i=>$(i).addEventListener("input",()=>{
