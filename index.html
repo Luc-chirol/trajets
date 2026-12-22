@@ -38,20 +38,21 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 12</small></p>
-<p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : saisis-les, ou choisis les gares (APRR, Cofiroute, quelques liaisons Escota : février 2026 ; ASF : juin 2026). <strong>AREA manque.</strong></p>
+<p><small>Version 13</small></p>
+<p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : HERE, à vérifier.</p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
 <label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
 <details>
 <summary>Réglages</summary>
+<label>Clé API HERE (reste sur ce téléphone)<input id="apikey" type="password" autocomplete="off"></label>
+<p id="conso"></p>
 <label>Carburant (€/L)<input id="prix" type="number" step="0.01" min="0" value="1.90"></label>
 <label>Consommation nationale (L/100 km)<input id="cn" type="number" step="0.1" min="0" value="4.4"></label>
 <label>Consommation autoroute (L/100 km)<input id="ca" type="number" step="0.1" min="0" value="5.4"></label>
 </details>
 <button id="go">Calculer les trajets</button>
 <p id="etat" role="status"></p>
-<datalist id="gares"></datalist>
 <div id="synthese"></div>
 <h2>Tous les trajets</h2>
 <div id="tri">Trier par <label><input type="radio" name="tri" value="prix" checked> Prix</label> <label><input type="radio" name="tri" value="temps"> Temps</label></div>
@@ -78,7 +79,7 @@ function ordre(a,b){
 function calculer(){
   const [prix,cn,ca,seuil]=ids.map(i=>Math.max(0,parseFloat($(i).value)||0));
   if(!trajets.length){$("synthese").innerHTML="";$("liste").innerHTML="";return}
-  const r=trajets.map(t=>({...t,cout:(t.kn*cn+t.ka*ca)/100*prix+(t.peage??t.connu??0)}));
+  const r=trajets.map(t=>({...t,cout:(t.kn*cn+t.ka*ca)/100*prix+(t.peage||0)}));
   if(r.some(t=>t.ka>0&&t.peage===null)){
     $("synthese").innerHTML="<p><strong>Saisis les péages ci-dessous pour comparer.</strong></p>";
     r.sort(ordre);
@@ -107,7 +108,7 @@ function calculer(){
 function bloc(t,texte,marque=""){
   const k=trajets.findIndex(x=>x.nom===t.nom), x=trajets[k];
   const manque=x.ka>0&&x.peage===null;
-  const total=totaux(x.min,coutBase(x)+(x.connu||0),manque?"Incomplet : péage manquant":"Prix total");
+  const total=totaux(x.min,coutBase(x)+(x.peage||0),manque?"Incomplet : péage manquant":"Prix total");
   const peage=formulaire(x,k);
   const ll=p=>p.c[1]+","+p.c[0];
   const milieu=x.points.slice(1,-1);
@@ -134,74 +135,68 @@ function trier(liste){
   return [0,1,2,3,4,5].map(i=>r[Math.round(i*(r.length-1)/5)]);
 }
 function joindre(x,y,p,nom){
-  return {nom,sections:[...x.sections,...y.sections].map(s=>({...s})),ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
+  return {nom,trace:[...x.trace,...y.trace],sections:[...x.sections,...y.sections].map(s=>({...s})),ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
     points:[...x.points.slice(0,-1),{nom:"Changement de mode",c:p},...y.points.slice(1)]};
 }
-const norm=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase().replace(/LIMITE DE CONCESSION|GARE DE|BARRIERE|PEAGE|\b(DE|DU|DES|D|LE|LA|LES|L)\b/g," ").replace(/\bSAINT\b/g,"ST").replace(/[^A-Z0-9]+/g," ").trim();
-let index=null;
-function gares(nom){
-  if(!index){index=new Map();for(const n of new Set(Object.keys(tarifs).flatMap(k=>k.split("|")))){const k=norm(n);index.set(k,[...(index.get(k)||[]),n])}}
-  return index.get(norm(nom))||[];
+const MAX=2000, mois=()=>"here-"+new Date().toISOString().slice(0,7);
+const lire=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+const ecrire=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const signature=t=>"peage:"+t.trace.filter((c,i,a)=>i%Math.ceil(a.length/12)===0).map(c=>c[0].toFixed(3)+","+c[1].toFixed(3)).join(";")+Math.round(t.kn+t.ka);
+async function here(t){
+  const g=t.trace, ll=c=>c[1]+","+c[0];
+  const p=new URLSearchParams({transportMode:"car",origin:ll(g[0]),destination:ll(g.at(-1)),return:"polyline,summary,tolls","tolls[summaries]":"total",currency:"EUR",apiKey:$("apikey").value.trim()});
+  // points de passage le long du tracé IGN pour que HERE suive la même route
+  for(let i=1;i<8;i++) p.append("via",ll(g[Math.floor(i*(g.length-1)/8)])+"!passThrough=true");
+  ecrire(mois(),(lire(mois())||0)+2);
+  const r=await fetch("https://router.hereapi.com/v8/routes?"+p,{signal:AbortSignal.timeout(25000)});
+  if(!r.ok) throw new Error(r.status===401?"clé HERE refusée":r.status===429?"quota HERE atteint":"HERE a répondu "+r.status);
+  const secs=(await r.json()).routes?.[0]?.sections;
+  if(!secs) throw new Error("HERE n’a pas trouvé d’itinéraire");
+  const km=secs.reduce((n,s)=>n+s.summary.length,0)/1000;
+  const liste=secs.flatMap(s=>s.tolls||[]);
+  const sansPrix=secs.some(s=>s.tolls?.length&&s.summary.tolls?.total?.value===undefined);
+  return {km,prix:sansPrix?null:Math.round(secs.reduce((n,s)=>n+(s.summary.tolls?.total?.value||0),0)*100)/100,
+    gares:[...new Set(liste.flatMap(x=>(x.tollCollectionLocations||[]).map(l=>l.name).filter(Boolean)))]};
 }
-// distance en mètres d'un point au tracé, et position le long du tracé
-function surTrace(n,g){
-  const f=Math.cos(n.lat*Math.PI/180)*111000, xy=c=>[(c[0]-n.lon)*f,(c[1]-n.lat)*111000];
-  let best={d:1e9,pos:0};
-  for(let i=1;i<g.length;i++){
-    const [ax,ay]=xy(g[i-1]),[bx,by]=xy(g[i]),dx=bx-ax,dy=by-ay;
-    const u=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1))), d=Math.hypot(ax+u*dx,ay+u*dy);
-    if(d<best.d) best={d,pos:i+u};
-  }
-  return best;
-}
-async function osm(box){
-  const data=`[out:json][timeout:25];(node[barrier=toll_booth](${box});node[highway=motorway_junction](${box}););out;`;
-  for(const url of ["https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter"]){
-    try{
-      const r=await fetch(url,{method:"POST",body:new URLSearchParams({data}),signal:AbortSignal.timeout(30000)});
-      if(r.ok) return (await r.json()).elements;
-    }catch(e){}
-  }
-  return null;
-}
-const metres=(n,c)=>Math.hypot(n.lat-c[1],(n.lon-c[0])*.7)*111000;
-const tarif=(a,b)=>{for(const x of gares(a))for(const y of gares(b)){const p=tarifs[x+"|"+y]??tarifs[y+"|"+x];if(p!==undefined)return p}};
-const cle=s=>"sec:"+[...s.debut,...s.fin].map(v=>v.toFixed(2)).join();
 async function peagesAuto(liste){
-  const secs=liste.flatMap(t=>t.sections);
-  if(!secs.length) return true;
-  const c=secs.flatMap(s=>s.trace), lon=c.map(x=>x[0]), lat=c.map(x=>x[1]);
-  const el=await osm([Math.min(...lat)-.02,Math.min(...lon)-.02,Math.max(...lat)+.02,Math.max(...lon)+.02].join())||[];
-  const J=el.filter(n=>n.tags?.highway==="motorway_junction"), B=el.filter(n=>n.tags?.barrier==="toll_booth");
-  for(const s of secs){
-    const pres=pt=>J.filter(n=>metres(n,pt)<2500).sort((a,b)=>metres(a,pt)-metres(b,pt))[0];
-    const je=pres(s.debut), js=pres(s.fin);
-    const barrieres=B.map(n=>({n,...surTrace(n,s.trace)})).filter(x=>x.d<60&&x.n.tags.name).sort((a,b)=>a.pos-b.pos).map(x=>x.n.tags.name);
-    const noms=[je?.tags.name,...barrieres,js?.tags.name].filter(n=>n&&gares(n).length).map(n=>gares(n)[0]).filter((n,i,a)=>n!==a[i-1]);
-    s.de=noms[0]||""; s.a=noms.length>1?noms.at(-1):"";
-    s.nDe=je?.tags.ref||""; s.nA=js?.tags.ref||"";
-    const p=s.de&&s.a?tarif(s.de,s.a):undefined;
-    s.prix=p??null; s.source=p===undefined?"":"fichier";
-    try{const m=JSON.parse(localStorage.getItem(cle(s)));if(m) Object.assign(s,m)}catch(e){}
-  }
+  let erreur="";
   for(const t of liste){
-    t.points=[t.points[0],...t.sections.flatMap(s=>[
-      {nom:`Entrée ${s.num}${s.nDe?" n° "+s.nDe:""}${s.de?" : "+s.de:""}`,c:s.debut},
-      {nom:`Sortie ${s.num}${s.nA?" n° "+s.nA:""}${s.a?" : "+s.a:""}`,c:s.fin}]),
-      ...(t.sections.length?[]:t.points.slice(1,-1)),t.points.at(-1)];
-    total(t);
+    if(!t.ka){t.peage=0;continue}
+    const k=signature(t);
+    let m=lire(k);
+    if(!m){
+      try{
+        if(!$("apikey").value.trim()) throw new Error("clé HERE à saisir dans les réglages");
+        if((lire(mois())||0)>=MAX) throw new Error("limite de "+MAX+" requêtes atteinte ce mois-ci");
+        const h=await here(t), ecart=Math.abs(h.km-t.kn-t.ka)/(t.kn+t.ka);
+        m={prix:ecart>0.08?null:h.prix,gares:h.gares,
+          note:ecart>0.08?"HERE a suivi une route différente ("+h.km.toFixed(0)+" km)"+(h.prix===null?"":", avec "+euros(h.prix)+" de péage"):h.prix===null?"HERE ne donne pas le prix":"Calculé par HERE"};
+        ecrire(k,m);
+      }catch(e){erreur=e.message;m={prix:null,gares:[],note:e.message}}
+    }
+    t.peage=m.prix;t.note=m.note;t.gares=m.gares;t.cleP=k;
   }
-  return el.length>0;
-}
-function total(t){
-  t.connu=t.sections.reduce((n,s)=>n+(s.prix||0),0);
-  t.peage=t.sections.every(s=>s.prix!==null)?Math.round(t.connu*100)/100:null;
+  return erreur;
 }
 function formulaire(x,k){
-  return x.sections.map((s,i)=>`<div class="avis"><strong>Péage ${s.num}</strong> : ${s.prix===null?"à compléter":euros(s.prix)+(s.source==="fichier"?" (fichier, à vérifier)":" (saisi)")}
-  <label>Gare d’entrée<input list="gares" data-k="${k}" data-i="${i}" data-f="de" value="${s.de}"></label>
-  <label>Gare de sortie<input list="gares" data-k="${k}" data-i="${i}" data-f="a" value="${s.a}"></label>
-  ${s.source==="fichier"?"":`<label>Montant si le tarif manque (€)<input type="number" step="0.1" min="0" data-k="${k}" data-i="${i}" data-f="prix" value="${s.prix??""}"></label>`}</div>`).join("");
+  if(!x.ka) return "";
+  const saisie=x.peage===null||x.note==="Saisi par toi";
+  return `<div class="avis"><strong>Péage : ${x.peage===null?"à compléter":euros(x.peage)}</strong><br><small>${x.note||""}${x.gares?.length?". Gares : "+x.gares.join(" → "):""}</small>${saisie?`<label>Montant (€)<input type="number" step="0.1" min="0" data-k="${k}" value="${x.peage??""}"></label>`:""}</div>`;
+}
+// numéros et noms d'échangeur (OpenStreetMap), facultatif
+async function numeros(liste){
+  const pts=liste.flatMap(t=>t.points).filter(p=>p.auto);
+  if(!pts.length) return;
+  const q="[out:json][timeout:20];("+pts.map(p=>`node[highway=motorway_junction](around:2000,${p.c[1]},${p.c[0]});`).join("")+");out;";
+  try{
+    const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:new URLSearchParams({data:q}),signal:AbortSignal.timeout(25000)});
+    const noeuds=(await r.json()).elements;
+    for(const p of new Set(pts)){
+      const d=n=>Math.hypot(n.lat-p.c[1],(n.lon-p.c[0])*.7)*111000;
+      const n=noeuds.filter(n=>d(n)<2000).sort((a,b)=>d(a)-d(b))[0];
+      if(n&&!p.fait){p.fait=true;p.nom+=" (échangeur"+(n.tags.ref?" n° "+n.tags.ref:"")+(n.tags.name?", "+n.tags.name:"")+")"}
+    }
+  }catch(e){}
 }
 async function lieu(q){
   const d=await json("https://data.geopf.fr/geocodage/search?limit=1&q="+encodeURIComponent(q));
@@ -228,9 +223,10 @@ async function route(nom,a,b,opt,sans){
   const gros=sections.filter(x=>x.km>=2);
   gros.forEach(x=>x.num=x.nums.join(" + ")||"autoroute");
   if(!gros.length) ka=0;
+  gros.forEach(x=>points.push({nom:"Entrée "+x.num,c:x.debut,auto:true},{nom:"Sortie "+x.num,c:x.fin,auto:true}));
   if(!ka){const g=d.geometry.coordinates;points.push({nom:"Point de passage à mi-chemin",c:g[Math.floor(g.length/2)]})}
   points.push({nom:"Arrivée : "+b.nom,c:b.c});
-  return {nom,sections:gros,ka,kn:Math.max(0,d.distance-ka),min:Math.round(d.duration),peage:null,points};
+  return {nom,trace:d.geometry.coordinates,sections:gros,ka,kn:Math.max(0,d.distance-ka),min:Math.round(d.duration),peage:null,points};
 }
 $("go").addEventListener("click",async()=>{
   $("go").disabled=true;$("etat").textContent="Calcul en cours…";trajets=[];ouverts.clear();calculer();
@@ -256,35 +252,28 @@ $("go").addEventListener("click",async()=>{
     let n=0;
     gardes.forEach(t=>{if(t.nom==="Mixte") t.nom="Mixte "+(++n)});
     $("etat").textContent="Recherche des péages…";
-    await charge;
-    const okOsm=await peagesAuto(gardes);
-    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+(okOsm?"":" (gares introuvables : choisis-les à la main ou relance)")+` · ${Object.keys(tarifs).length} tarifs chargés`;calculer();
+    const erreur=await peagesAuto(gardes);
+    conso();
+    await numeros(gardes);
+    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+(erreur?" · Péages : "+erreur:"");calculer();
   }catch(e){$("etat").textContent="Échec du calcul : "+e.message+". Envoie-moi ce message."}
   $("go").disabled=false;
 });
-let tarifs={};
-const charge=fetch("peages.json?v=12").then(r=>{if(!r.ok) throw 0;return r.json()}).then(d=>{
-  tarifs=d;
-  $("gares").append(...[...new Set(Object.keys(d).flatMap(k=>k.split("|")))].sort().map(n=>new Option(n)));
-}).catch(()=>$("etat").textContent="Fichier peages.json introuvable : envoie-le sur GitHub.");
+function conso(){$("conso").textContent="Requêtes HERE ce mois-ci sur ce téléphone : "+(lire(mois())||0)+" / "+MAX}
+$("apikey").value=lire("apikey")||"";
+$("apikey").addEventListener("change",()=>ecrire("apikey",$("apikey").value.trim()));
+conso();
 $("tri").addEventListener("change",calculer);
 $("liste").addEventListener("toggle",e=>{
   const n=e.target.dataset.n;
   if(n) e.target.open?ouverts.add(n):ouverts.delete(n);
 },true);
 $("liste").addEventListener("change",e=>{
-  const {k,i,f}=e.target.dataset;
-  if(f===undefined) return;
-  const t=trajets[k], sec=t.sections[i];
-  if(f==="prix"){sec.prix=e.target.value===""?null:Math.max(0,+e.target.value);sec.source="saisi"}
-  else{
-    sec[f]=e.target.value.trim().toUpperCase();
-    const p=sec.de&&sec.a?tarif(sec.de,sec.a):undefined;
-    sec.prix=p??null;sec.source=p===undefined?"":"fichier";
-  }
-  const m={de:sec.de,a:sec.a,prix:sec.prix,source:sec.source};
-  try{localStorage.setItem(cle(sec),JSON.stringify(m))}catch(x){}
-  trajets.forEach(u=>{u.sections.forEach(z=>{if(cle(z)===cle(sec)) Object.assign(z,m)});total(u)});
+  const k=e.target.dataset.k;
+  if(k===undefined) return;
+  const t=trajets[k];
+  t.peage=e.target.value===""?null:Math.max(0,+e.target.value);t.note="Saisi par toi";
+  ecrire(t.cleP,{prix:t.peage,gares:t.gares||[],note:t.note});
   calculer();
 });
 ids.forEach(i=>$(i).addEventListener("input",()=>{
