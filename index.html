@@ -32,21 +32,26 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 .gps a.waze{text-align:center}
 #tri label{display:inline-block;margin-left:12px;font-weight:700}
 #tri input{width:auto}
+.titre{font-weight:800;font-size:1.05rem}
+.bulle{display:inline-block;padding:4px 12px;border-radius:99px;background:var(--bord);color:var(--texte);font-weight:700}
+.bulle.ok{background:var(--nat);color:#fff}
+.bulle.cher{background:#a8321c;color:#fff}
+.ligne{box-shadow:0 1px 4px #0003;padding:12px 14px;border-radius:10px}
 .avis{border:2px dashed var(--bord);padding:8px 12px;border-radius:6px}
 </style>
 </head>
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 16</small></p>
-<p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : HERE, à vérifier.</p>
-<label>Clé API HERE (reste sur ce téléphone)<input id="apikey" type="password" autocomplete="off"></label>
-<p id="conso"></p>
+<p><small>Version 18</small></p>
+<p class="avis">Temps et péages : HERE, sans trafic en direct. À vérifier.</p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
 <label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
 <details>
 <summary>Réglages</summary>
+<label>Clé API HERE (reste sur ce téléphone)<input id="apikey" type="password" autocomplete="off"></label>
+<p id="conso"></p>
 <label>Carburant (€/L)<input id="prix" type="number" step="0.01" min="0" value="1.90"></label>
 <label>Consommation nationale (L/100 km)<input id="cn" type="number" step="0.1" min="0" value="4.4"></label>
 <label>Consommation autoroute (L/100 km)<input id="ca" type="number" step="0.1" min="0" value="5.4"></label>
@@ -104,10 +109,10 @@ function calculer(){
     const plusVite=[...r].sort((a,b)=>a.min-b.min)[0], economie=plusVite.cout-t.cout, perte=t.min-plusVite.min;
     const impact=t===plusVite?"":`<br><strong>Face au plus rapide : ${perte>0?"+"+perte:perte} min, ${economie>=0?"économie de "+euros(economie):"surcoût de "+euros(-economie)}${economie>0&&perte>0?" ("+euros(economie/perte)+" par minute perdue)":""}</strong>`;
     const ecart=t===conseil?"Trajet conseillé":`Face au conseillé : ${d>=0?"+":"−"}${euros(Math.abs(d))}, ${m>=0?"+":"−"}${Math.abs(m)} min`;
-    return bloc(t,`(${(t.kn+t.ka).toFixed(0)} km, dont ${t.ka.toFixed(0)} km d’autoroute)<br>${info}${impact}<br><small>${ecart}</small>`,t===conseil?"⭐ Conseillé, ":"");
+    return bloc(t,`(${(t.kn+t.ka).toFixed(0)} km, dont ${t.ka.toFixed(0)} km d’autoroute)<br>${info}${impact}<br><small>${ecart}</small>`,t===conseil?"⭐ ":"",t===eco?`<span class="bulle">Le moins cher</span>`:gain>0?`<span class="bulle ${prixMin<=seuil?"ok":"cher"}">${euros(prixMin)} / min gagnée</span>`:`<span class="bulle">Aucun temps gagné</span>`);
   }).join("");
 }
-function bloc(t,texte,marque=""){
+function bloc(t,texte,marque="",bulle=""){
   const k=trajets.findIndex(x=>x.nom===t.nom), x=trajets[k];
   const manque=x.ka>0&&x.peage===null;
   const total=totaux(x.min,coutBase(x)+(x.peage||0),manque?"Incomplet : péage manquant":"Prix total");
@@ -119,7 +124,7 @@ function bloc(t,texte,marque=""){
   const entier=`<p><a class="waze" href="${maps}" target="_blank">Trajet complet dans Google Maps</a>${milieu.length>3?"<br><small>Seulement 3 étapes sur "+milieu.length+" sont envoyées.</small>":""}</p>`;
   const pts=x.points.map((p,i)=>`<li>${p.nom}<br>${i?`<div class="gps"><a class="waze" href="https://waze.com/ul?ll=${p.c[1]},${p.c[0]}&navigate=yes" target="_blank">Waze</a><a class="waze" href="geo:${p.c[1]},${p.c[0]}?q=${p.c[1]},${p.c[0]}">Roole Map (essai)</a></div>`:""}<small>Coordonnées : ${p.c[1].toFixed(5)}, ${p.c[0].toFixed(5)}</small></li>`).join("");
   const etat=n=>ouverts.has(n)?"open":"";
-  return `<details class="ligne ${x.ka?"":"nat"}" data-n="${x.nom}" ${etat(x.nom)}><summary>${marque}${x.nom}${total}<small>Toucher pour ouvrir le trajet</small></summary>${entier}${texte}${peage}<details data-n="p${x.nom}" ${etat("p"+x.nom)}><summary>Points à saisir (Waze, Roole Map)</summary><ol>${pts}</ol></details></details>`;
+  return `<details class="ligne ${x.ka?"":"nat"}" data-n="${x.nom}" ${etat(x.nom)}><summary><span class="titre">${marque}${x.nom}</span>${total}${bulle}</summary>${entier}${texte}${peage}<details data-n="p${x.nom}" ${etat("p"+x.nom)}><summary>Points à saisir (Waze, Roole Map)</summary><ol>${pts}</ol></details></details>`;
 }
 async function json(url){
   const r=await fetch(url);
@@ -127,7 +132,7 @@ async function json(url){
   return r.json();
 }
 const coutBase=t=>{const [prix,cn,ca]=ids.map(i=>+$(i).value||0);return (t.kn*cn+t.ka*ca)/100*prix};
-const domine=(x,y)=>y.ka===0&&y.min<=x.min&&coutBase(y)<=coutBase(x)&&y!==x;
+const domine=(x,y)=>y.here&&y.min<=x.min&&coutBase(y)<=coutBase(x)&&y!==x;
 const proche=(x,y)=>Math.abs(x.min-y.min)<5&&Math.abs(x.ka-y.ka)<8&&Math.abs(x.kn-y.kn)<8;
 function trier(liste){
   const u=[];
@@ -143,10 +148,10 @@ function joindre(x,y,p,nom){
 const MAX=2000, mois=()=>"here-"+new Date().toISOString().slice(0,7);
 const lire=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
 const ecrire=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const signature=t=>"peage2:"+t.trace.filter((c,i,a)=>i%Math.ceil(a.length/12)===0).map(c=>c[0].toFixed(3)+","+c[1].toFixed(3)).join(";")+Math.round(t.kn+t.ka);
+const signature=t=>"peage3:"+t.trace.filter((c,i,a)=>i%Math.ceil(a.length/12)===0).map(c=>c[0].toFixed(3)+","+c[1].toFixed(3)).join(";")+Math.round(t.kn+t.ka);
 async function here(t){
   const g=t.trace, ll=c=>c[1]+","+c[0];
-  const p=new URLSearchParams({transportMode:"car",origin:ll(g[0]),destination:ll(g.at(-1)),return:"polyline,summary,tolls","tolls[summaries]":"total",currency:"EUR",apiKey:$("apikey").value.trim()});
+  const p=new URLSearchParams({transportMode:"car",origin:ll(g[0]),destination:ll(g.at(-1)),return:"polyline,summary,tolls",departureTime:"any","tolls[summaries]":"total",currency:"EUR",apiKey:$("apikey").value.trim()});
   // points de passage le long du tracé IGN pour que HERE suive la même route
   for(let i=1;i<5;i++) p.append("via",ll(g[Math.floor(i*(g.length-1)/5)])+"!passThrough=true");
   ecrire(mois(),(lire(mois())||0)+2);
@@ -157,13 +162,41 @@ async function here(t){
   const km=secs.reduce((n,s)=>n+s.summary.length,0)/1000;
   const liste=secs.flatMap(s=>s.tolls||[]);
   const sansPrix=secs.some(s=>s.tolls?.length&&s.summary.tolls?.total?.value===undefined);
-  return {km,prix:sansPrix?null:Math.round(secs.reduce((n,s)=>n+(s.summary.tolls?.total?.value||0),0)*100)/100,
+  return {km,min:Math.round(secs.reduce((n,s)=>n+s.summary.duration,0)/60),prix:sansPrix?null:Math.round(secs.reduce((n,s)=>n+(s.summary.tolls?.total?.value||0),0)*100)/100,
     gares:[...new Set(liste.flatMap(x=>(x.tollCollectionLocations||[]).map(l=>l.name).filter(Boolean)))]};
+}
+function decoder(txt){
+  const abc="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", v=[];
+  let n=0,m=1;
+  for(const car of txt){const x=abc.indexOf(car);n+=(x&31)*m;if(x&32) m*=32;else{v.push(n);n=0;m=1}}
+  const f=10**(v[1]&15), dim=(v[1]>>4)&7?3:2, signe=x=>x%2?-(x+1)/2:x/2, pts=[];
+  let lat=0,lon=0;
+  for(let i=2;i+1<v.length;i+=dim){lat+=signe(v[i]);lon+=signe(v[i+1]);pts.push([lon/f,lat/f])}
+  return pts;
+}
+async function sansPeage(a,b){
+  const cle="libre:"+[...a.c,...b.c].map(v=>v.toFixed(4)).join(), deja=lire(cle);
+  if(deja) return deja;
+  if((lire(mois())||0)>=MAX||!$("apikey").value.trim()) return null;
+  const p=new URLSearchParams({transportMode:"car",origin:a.c[1]+","+a.c[0],destination:b.c[1]+","+b.c[0],"avoid[features]":"tollRoad",departureTime:"any",return:"polyline,summary",spans:"routeNumbers,length",apiKey:$("apikey").value.trim()});
+  ecrire(mois(),(lire(mois())||0)+1);
+  const r=await fetch("https://router.hereapi.com/v8/routes?"+p,{signal:AbortSignal.timeout(25000)});
+  if(!r.ok) return null;
+  const secs=(await r.json()).routes?.[0]?.sections;
+  if(!secs) return null;
+  const km=secs.reduce((n,s)=>n+s.summary.length,0)/1000;
+  const ka=secs.flatMap(s=>s.spans||[]).filter(x=>/"A ?\d/.test(JSON.stringify(x.routeNumbers||[]))).reduce((n,x)=>n+(x.length||0),0)/1000;
+  const g=secs.flatMap(s=>decoder(s.polyline));
+  const t={nom:"Sans péage",here:true,prixHere:0,peage:0,note:"Itinéraire HERE",km,ka,kn:Math.max(0,km-ka),trace:g,sections:[],
+    min:Math.round(secs.reduce((n,s)=>n+s.summary.duration,0)/60),
+    points:[{nom:"Départ : "+a.nom,c:a.c},...[1,2,3].map(i=>({nom:"Point de passage "+i,c:g[Math.floor(i*(g.length-1)/4)]})),{nom:"Arrivée : "+b.nom,c:b.c}]};
+  ecrire(cle,t);
+  return t;
 }
 async function peagesAuto(liste){
   let erreur="";
   for(const t of liste){
-    if(!t.ka){t.peage=0;continue}
+    if(t.here){t.peage=t.prixHere;continue}
     const k=signature(t);
     let m=lire(k);
     if(!m){
@@ -171,12 +204,13 @@ async function peagesAuto(liste){
         if(!$("apikey").value.trim()) throw new Error("clé HERE à saisir dans les réglages");
         if((lire(mois())||0)>=MAX) throw new Error("limite de "+MAX+" requêtes atteinte ce mois-ci");
         const h=await here(t), ecart=Math.abs(h.km-t.kn-t.ka)/(t.kn+t.ka);
-        m={prix:ecart>0.08?null:h.prix,gares:h.gares,
+        m={min:ecart>0.08?null:h.min,prix:!t.ka?0:ecart>0.08?null:h.prix,gares:h.gares,
           note:ecart>0.08?"HERE a suivi une route différente ("+h.km.toFixed(0)+" km)"+(h.prix===null?"":", avec "+euros(h.prix)+" de péage"):h.prix===null?"HERE ne donne pas le prix":"Calculé par HERE"};
         if(m.prix!==null) ecrire(k,m);
       }catch(e){erreur=e.message;m={prix:null,gares:[],note:e.message}}
     }
-    t.peage=m.prix;t.note=m.note;t.gares=m.gares;t.cleP=k;
+    if(m.min) t.min=m.min; else t.note2="Temps estimé par l’IGN";
+    t.peage=t.ka?m.prix:0;t.note=m.note;t.gares=m.gares;t.cleP=k;
   }
   return erreur;
 }
@@ -230,7 +264,7 @@ async function echangeurs(t){
       if(!res.some(r=>r.sortie===sortie&&Math.abs(r.pos-x.pos)<15)) res.push({sortie,pos:x.pos,nom,c:[bout.lon,bout.lat]});
     }
   }
-  const choisir=l=>{l.sort((a,b)=>a.pos-b.pos);return l.length<=6?l:[0,1,2,3,4,5].map(i=>l[Math.round(i*(l.length-1)/5)])};
+  const choisir=l=>{l.sort((a,b)=>a.pos-b.pos);return l.length<=4?l:[0,1,2,3].map(i=>l[Math.round(i*(l.length-1)/3)])};
   return [...choisir(res.filter(r=>r.sortie)),...choisir(res.filter(r=>!r.sortie))];
 }
 async function lieu(q){
@@ -268,7 +302,7 @@ $("go").addEventListener("click",async()=>{
   try{
     const a=await lieu($("depart").value), b=await lieu($("arrivee").value);
     const res=[];
-    for(const [n,o,sans] of [["Le plus rapide","fastest",false],["Le plus court","shortest",false],["Sans autoroute","fastest",true]])
+    for(const [n,o,sans] of [["Le plus rapide","fastest",false],["Le plus court","shortest",false]])
       res.push(await route(n,a,b,o,sans));
     let pivots=[], alerte="", k=0;
     try{pivots=await echangeurs(res[0])}catch(e){alerte=e.message}
@@ -276,14 +310,16 @@ $("go").addEventListener("click",async()=>{
       $("etat").textContent=`Essai des sorties et entrées… ${++k}/${pivots.length}`;
       try{
         const m={nom:p.nom,c:p.c};
-        const x=await route("",a,m,"fastest",!p.sortie), y=await route("",m,b,"fastest",p.sortie);
+        const x=p.sortie?await route("",a,m,"fastest",false):await sansPeage(a,m), y=p.sortie?await sansPeage(m,b):await route("",m,b,"fastest",false);
+        if(!x||!y) continue;
         const t=joindre(x,y,p.c,(p.sortie?"Sortir plus tôt : ":"Entrer plus tard : ")+p.nom);
         t.points=t.points.map(q=>q.nom==="Changement de mode"?{nom:p.nom,c:p.c}:q);
-        if(t.ka>2&&t.kn+t.ka<1.4*(res[0].kn+res[0].ka)) res.push(t);
+        if(t.kn+t.ka<1.4*(res[0].kn+res[0].ka)) res.push(t);
       }catch(e){}
       await new Promise(f=>setTimeout(f,250));
     }
     const gardes=trier(res);
+    try{const sp=await sansPeage(a,b);if(sp){gardes.push(sp)}else alerte="trajet sans péage indisponible (clé ou quota)"}catch(e){alerte="trajet sans péage indisponible"}
 
     $("etat").textContent="Recherche des péages…";
     const erreur=await peagesAuto(gardes);
@@ -295,6 +331,7 @@ $("go").addEventListener("click",async()=>{
 });
 function conso(){$("conso").textContent="Requêtes HERE ce mois-ci sur ce téléphone : "+(lire(mois())||0)+" / "+MAX}
 $("apikey").value=lire("apikey")||"";
+if(!$("apikey").value) document.querySelector("details")?.setAttribute("open","");
 $("apikey").addEventListener("change",()=>ecrire("apikey",$("apikey").value.trim()));
 conso();
 $("tri").addEventListener("change",calculer);
