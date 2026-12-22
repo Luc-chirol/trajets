@@ -38,7 +38,7 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 10</small></p>
+<p><small>Version 11</small></p>
 <p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : saisis-les, ou choisis les gares (APRR, Cofiroute, quelques liaisons Escota : février 2026 ; ASF : juin 2026). <strong>AREA manque.</strong></p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
@@ -134,7 +134,7 @@ function trier(liste){
   return [0,1,2,3,4,5].map(i=>r[Math.round(i*(r.length-1)/5)]);
 }
 function joindre(x,y,p,nom){
-  return {nom,ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
+  return {nom,trace:[...x.trace,...y.trace],ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
     points:[...x.points.slice(0,-1),{nom:"Changement de mode",c:p},...y.points.slice(1)]};
 }
 async function sorties(liste){
@@ -154,6 +154,63 @@ async function sorties(liste){
     }
     return true;
   }catch(e){return false}
+}
+const norm=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase().replace(/LIMITE DE CONCESSION|GARE DE|BARRIERE|PEAGE|\b(DE|DU|DES|D|LE|LA|LES|L)\b/g," ").replace(/\bSAINT\b/g,"ST").replace(/[^A-Z0-9]+/g," ").trim();
+let index=null;
+function gares(nom){
+  if(!index){index=new Map();for(const n of new Set(Object.keys(tarifs).flatMap(k=>k.split("|")))){const k=norm(n);index.set(k,[...(index.get(k)||[]),n])}}
+  return index.get(norm(nom))||[];
+}
+// distance en mètres d'un point au tracé, et position le long du tracé
+function surTrace(n,g){
+  const f=Math.cos(n.lat*Math.PI/180)*111000, xy=c=>[(c[0]-n.lon)*f,(c[1]-n.lat)*111000];
+  let best={d:1e9,pos:0};
+  for(let i=1;i<g.length;i++){
+    const [ax,ay]=xy(g[i-1]),[bx,by]=xy(g[i]),dx=bx-ax,dy=by-ay;
+    const u=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1))), d=Math.hypot(ax+u*dx,ay+u*dy);
+    if(d<best.d) best={d,pos:i+u};
+  }
+  return best;
+}
+async function peagesAuto(liste){
+  const tous=liste.filter(t=>t.ka>0).flatMap(t=>t.trace);
+  if(!tous.length) return;
+  const lon=tous.map(c=>c[0]),lat=tous.map(c=>c[1]);
+  const box=[Math.min(...lat)-.02,Math.min(...lon)-.02,Math.max(...lat)+.02,Math.max(...lon)+.02].join();
+  try{
+    const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:new URLSearchParams({data:`[out:json][timeout:25];(node[barrier=toll_booth](${box});node[highway=motorway_junction](${box}););out;`}),signal:AbortSignal.timeout(30000)});
+    if(!r.ok) throw 0;
+    const el=(await r.json()).elements;
+    const jonctions=el.filter(n=>n.tags?.highway==="motorway_junction"&&n.tags.name);
+    for(const t of liste.filter(t=>t.ka>0)){
+      const vues=[];
+      el.filter(n=>n.tags?.barrier==="toll_booth").map(n=>({n,...surTrace(n,t.trace)})).filter(x=>x.d<50).sort((a,b)=>a.pos-b.pos).forEach(({n})=>{
+        const loin=m=>Math.hypot(m.lat-n.lat,(m.lon-n.lon)*.7)*111000;
+        const prev=vues.at(-1);
+        if(prev&&loin(prev.n)<600){prev.nom=prev.nom||n.tags.name;return}
+        vues.push({n,nom:n.tags.name});
+      });
+      for(const v of vues) if(!v.nom||!gares(v.nom).length){
+        const d=m=>Math.hypot(m.lat-v.n.lat,(m.lon-v.n.lon)*.7)*111000;
+        const j=jonctions.filter(m=>d(m)<1500&&gares(m.tags.name).length).sort((a,b)=>d(a)-d(b))[0];
+        if(j) v.nom=j.tags.name;
+      }
+      let i=0,total=0;const lignes=[];
+      while(i<vues.length-1){
+        let trouve=false;
+        for(let j=vues.length-1;j>i&&!trouve;j--){
+          for(const a of gares(vues[i].nom||"")){for(const b of gares(vues[j].nom||"")){
+            const p=tarifs[a+"|"+b]??tarifs[b+"|"+a];
+            if(p!==undefined&&!trouve){total+=p;lignes.push(`${a} → ${b} : ${euros(p)}`);i=j+1;trouve=true}
+          }}
+        }
+        if(!trouve) break;
+      }
+      const noms=vues.map(v=>v.nom||"gare sans nom").join(", ");
+      if(vues.length&&i>=vues.length){t.peage=Math.round(total*100)/100;t.troncons="Péage automatique, à vérifier. "+lignes.join(" ; ")}
+      else t.troncons="Péage à compléter. Gares détectées : "+(noms||"aucune")+(lignes.length?". Reconnu : "+lignes.join(" ; "):"");
+    }
+  }catch(e){liste.forEach(t=>t.troncons="Recherche des péages indisponible, relance le calcul.")}
 }
 async function lieu(q){
   const d=await json("https://data.geopf.fr/geocodage/search?limit=1&q="+encodeURIComponent(q));
@@ -179,7 +236,7 @@ async function route(nom,a,b,opt,sans){
   if(ka<2){points.splice(1);ka=0}
   if(!ka){const g=d.geometry.coordinates;points.push({nom:"Point de passage à mi-chemin",c:g[Math.floor(g.length/2)]})}
   points.push({nom:"Arrivée : "+b.nom,c:b.c});
-  return {nom,ka,kn:Math.max(0,d.distance-ka),min:Math.round(d.duration),peage:null,points};
+  return {nom,trace:d.geometry.coordinates,ka,kn:Math.max(0,d.distance-ka),min:Math.round(d.duration),peage:null,points};
 }
 $("go").addEventListener("click",async()=>{
   $("go").disabled=true;$("etat").textContent="Calcul en cours…";trajets=[];ouverts.clear();calculer();
@@ -206,12 +263,15 @@ $("go").addEventListener("click",async()=>{
     gardes.forEach(t=>{if(t.nom==="Mixte") t.nom="Mixte "+(++n)});
     $("etat").textContent="Recherche des numéros de sortie…";
     const okSorties=await sorties(gardes);
+    $("etat").textContent="Recherche des péages…";
+    await charge;
+    await peagesAuto(gardes);
     trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+(okSorties?"":" (numéros de sortie indisponibles, relance plus tard)");calculer();
   }catch(e){$("etat").textContent="Échec du calcul : "+e.message+". Envoie-moi ce message."}
   $("go").disabled=false;
 });
 let tarifs={};
-fetch("peages.json?v=10").then(r=>{if(!r.ok) throw 0;return r.json()}).then(d=>{
+const charge=fetch("peages.json?v=11").then(r=>{if(!r.ok) throw 0;return r.json()}).then(d=>{
   tarifs=d;
   $("gares").append(...[...new Set(Object.keys(d).flatMap(k=>k.split("|")))].sort().map(n=>new Option(n)));
 }).catch(()=>$("etat").textContent="Fichier peages.json introuvable : envoie-le sur GitHub.");
