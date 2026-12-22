@@ -38,7 +38,7 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 15</small></p>
+<p><small>Version 16</small></p>
 <p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : HERE, à vérifier.</p>
 <label>Clé API HERE (reste sur ce téléphone)<input id="apikey" type="password" autocomplete="off"></label>
 <p id="conso"></p>
@@ -101,8 +101,10 @@ function calculer(){
       :gain>0?`<span class="min">${euros(prixMin)} par minute gagnée</span>${prixMin<=seuil?"✅ Sous ton seuil":"❌ Au-dessus de ton seuil"} (+${euros(sup)} pour ${gain} min)`
       :`+${euros(sup)} sans gagner de temps`;
     const d=t.cout-conseil.cout, m=t.min-conseil.min;
+    const plusVite=[...r].sort((a,b)=>a.min-b.min)[0], economie=plusVite.cout-t.cout, perte=t.min-plusVite.min;
+    const impact=t===plusVite?"":`<br><strong>Face au plus rapide : ${perte>0?"+"+perte:perte} min, ${economie>=0?"économie de "+euros(economie):"surcoût de "+euros(-economie)}${economie>0&&perte>0?" ("+euros(economie/perte)+" par minute perdue)":""}</strong>`;
     const ecart=t===conseil?"Trajet conseillé":`Face au conseillé : ${d>=0?"+":"−"}${euros(Math.abs(d))}, ${m>=0?"+":"−"}${Math.abs(m)} min`;
-    return bloc(t,`(${(t.kn+t.ka).toFixed(0)} km, dont ${t.ka.toFixed(0)} km d’autoroute)<br>${info}<br><small>${ecart}</small>`,t===conseil?"⭐ Conseillé, ":"");
+    return bloc(t,`(${(t.kn+t.ka).toFixed(0)} km, dont ${t.ka.toFixed(0)} km d’autoroute)<br>${info}${impact}<br><small>${ecart}</small>`,t===conseil?"⭐ Conseillé, ":"");
   }).join("");
 }
 function bloc(t,texte,marque=""){
@@ -131,8 +133,8 @@ function trier(liste){
   const u=[];
   for(const t of liste) if(!u.some(x=>proche(x,t))) u.push(t);
   const r=u.filter(x=>!u.some(y=>domine(x,y))).sort((a,b)=>a.min-b.min);
-  if(r.length<=6) return r;
-  return [0,1,2,3,4,5].map(i=>r[Math.round(i*(r.length-1)/5)]);
+  if(r.length<=8) return r;
+  return [0,1,2,3,4,5,6,7].map(i=>r[Math.round(i*(r.length-1)/7)]);
 }
 function joindre(x,y,p,nom){
   return {nom,trace:[...x.trace,...y.trace],sections:[...x.sections,...y.sections].map(s=>({...s})),ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
@@ -198,6 +200,39 @@ async function numeros(liste){
     }
   }catch(e){}
 }
+// Vraies bretelles de sortie et d'entrée le long du trajet le plus rapide (OpenStreetMap)
+async function echangeurs(t){
+  const g=t.trace, c=t.sections.flatMap(s=>s.trace);
+  if(!c.length) return [];
+  const lon=c.map(x=>x[0]), lat=c.map(x=>x[1]);
+  const box=[Math.min(...lat)-.02,Math.min(...lon)-.02,Math.max(...lat)+.02,Math.max(...lon)+.02].join();
+  const data=`[out:json][timeout:25];way[highway=motorway_link](${box})->.b;.b out geom;node[highway=motorway_junction](${box});out;`;
+  let el=null;
+  for(const url of ["https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter"]){
+    try{const r=await fetch(url,{method:"POST",body:new URLSearchParams({data}),signal:AbortSignal.timeout(30000)});if(r.ok){el=(await r.json()).elements;break}}catch(e){}
+  }
+  if(!el) throw new Error("sorties introuvables, relance plus tard");
+  const W=el.filter(x=>x.type==="way"&&x.geometry), J=el.filter(x=>x.type==="node");
+  const k=p=>p.lat.toFixed(6)+","+p.lon.toFixed(6), debuts=new Map(), fins=new Map();
+  for(const w of W){debuts.set(k(w.geometry[0]),w);fins.set(k(w.geometry.at(-1)),w)}
+  // distance et position d'un point par rapport au tracé
+  const place=p=>{let d=1e9,pos=0;for(let i=0;i<g.length;i++){const m=Math.hypot(g[i][1]-p.lat,(g[i][0]-p.lon)*.7)*111000;if(m<d){d=m;pos=i}}return {d,pos}};
+  const res=[];
+  for(const w of W){
+    for(const sortie of [true,false]){
+      const depart=sortie?w.geometry[0]:w.geometry.at(-1), x=place(depart);
+      if(x.d>60) continue;
+      let cur=w, bout;
+      for(let i=0;i<8&&cur;i++){bout=sortie?cur.geometry.at(-1):cur.geometry[0];cur=sortie?debuts.get(k(bout)):fins.get(k(bout))}
+      if(place(bout).d<60) continue;
+      const j=J.map(n=>({n,d:Math.hypot(n.lat-depart.lat,(n.lon-depart.lon)*.7)*111000})).filter(o=>o.d<1500).sort((a,b)=>a.d-b.d)[0]?.n;
+      const nom=(sortie?"Sortie":"Entrée")+(j?.tags.ref?" n° "+j.tags.ref:"")+(j?.tags.name?" "+j.tags.name:"");
+      if(!res.some(r=>r.sortie===sortie&&Math.abs(r.pos-x.pos)<15)) res.push({sortie,pos:x.pos,nom,c:[bout.lon,bout.lat]});
+    }
+  }
+  const choisir=l=>{l.sort((a,b)=>a.pos-b.pos);return l.length<=6?l:[0,1,2,3,4,5].map(i=>l[Math.round(i*(l.length-1)/5)])};
+  return [...choisir(res.filter(r=>r.sortie)),...choisir(res.filter(r=>!r.sortie))];
+}
 async function lieu(q){
   const d=await json("https://data.geopf.fr/geocodage/search?limit=1&q="+encodeURIComponent(q));
   if(!d.features?.length) throw new Error("lieu introuvable : "+q);
@@ -235,27 +270,26 @@ $("go").addEventListener("click",async()=>{
     const res=[];
     for(const [n,o,sans] of [["Le plus rapide","fastest",false],["Le plus court","shortest",false],["Sans autoroute","fastest",true]])
       res.push(await route(n,a,b,o,sans));
-    const pivots=res[0].sections.flatMap(s=>[0,.25,.5,.75,1].map(f=>({nom:"",c:s.trace[Math.round(f*(s.trace.length-1))]}))).slice(0,10);
-    let k=0;
+    let pivots=[], alerte="", k=0;
+    try{pivots=await echangeurs(res[0])}catch(e){alerte=e.message}
     for(const p of pivots){
-      $("etat").textContent=`Essai des combinaisons… ${++k}/${pivots.length}`;
-      const m={nom:p.nom,c:p.c};
-      for(const sansAvant of [false,true]){
-        try{
-          const x=await route("",a,m,"fastest",sansAvant), y=await route("",m,b,"fastest",!sansAvant);
-          res.push(joindre(x,y,p.c,"Mixte"));
-        }catch(e){}
-        await new Promise(f=>setTimeout(f,300));
-      }
+      $("etat").textContent=`Essai des sorties et entrées… ${++k}/${pivots.length}`;
+      try{
+        const m={nom:p.nom,c:p.c};
+        const x=await route("",a,m,"fastest",!p.sortie), y=await route("",m,b,"fastest",p.sortie);
+        const t=joindre(x,y,p.c,(p.sortie?"Sortir plus tôt : ":"Entrer plus tard : ")+p.nom);
+        t.points=t.points.map(q=>q.nom==="Changement de mode"?{nom:p.nom,c:p.c}:q);
+        if(t.ka>2&&t.kn+t.ka<1.4*(res[0].kn+res[0].ka)) res.push(t);
+      }catch(e){}
+      await new Promise(f=>setTimeout(f,250));
     }
     const gardes=trier(res);
-    let n=0;
-    gardes.forEach(t=>{if(t.nom==="Mixte") t.nom="Mixte "+(++n)});
+
     $("etat").textContent="Recherche des péages…";
     const erreur=await peagesAuto(gardes);
     conso();
     await numeros(gardes);
-    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+` · ${res.length} essayés, ${gardes.length} gardés`+(erreur?" · Péages : "+erreur:"");calculer();
+    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+` · ${pivots.length} sorties/entrées, ${res.length} essayés, ${gardes.length} gardés`+(alerte?" · "+alerte:"")+(erreur?" · Péages : "+erreur:"");calculer();
   }catch(e){$("etat").textContent="Échec du calcul : "+e.message+". Envoie-moi ce message."}
   $("go").disabled=false;
 });
