@@ -38,8 +38,8 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 7</small></p>
-<p class="avis">Distances et durées : IGN, sans trafic en direct. <strong>Les péages sont à saisir</strong> pour chaque trajet avec autoroute.</p>
+<p><small>Version 9</small></p>
+<p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : saisis-les, ou choisis les gares (APRR, Cofiroute, quelques liaisons Escota, tarifs au 01/02/2026). <strong>ASF et AREA manquent.</strong></p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
 <label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
@@ -51,6 +51,7 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 </details>
 <button id="go">Calculer les trajets</button>
 <p id="etat" role="status"></p>
+<datalist id="gares"></datalist>
 <div id="synthese"></div>
 <h2>Tous les trajets</h2>
 <div id="tri">Trier par <label><input type="radio" name="tri" value="prix" checked> Prix</label> <label><input type="radio" name="tri" value="temps"> Temps</label></div>
@@ -107,7 +108,7 @@ function bloc(t,texte,marque=""){
   const k=trajets.findIndex(x=>x.nom===t.nom), x=trajets[k];
   const manque=x.ka>0&&x.peage===null;
   const total=totaux(x.min,coutBase(x)+(x.peage||0),manque?"Carburant seul, péage à ajouter":"Prix total");
-  const peage=x.ka>0?`<label>Péage (€)<input type="number" step="0.1" min="0" data-k="${k}" value="${x.peage??""}"></label>`:"";
+  const peage=x.ka>0?`<label>Péage total (€)<input type="number" step="0.1" min="0" data-k="${k}" value="${x.peage??""}"></label><label>Gare d’entrée<input list="gares" class="ge"></label><label>Gare de sortie<input list="gares" class="gs"></label><button data-g="${k}">Ajouter ce tronçon au péage</button><br><small>${x.troncons||""}</small>`:"";
   const ll=p=>p.c[1]+","+p.c[0];
   const milieu=x.points.slice(1,-1);
   const etapes=milieu.length<=3?milieu:[0,1,2].map(i=>milieu[Math.round(i*(milieu.length-1)/2)]);
@@ -115,7 +116,7 @@ function bloc(t,texte,marque=""){
   const entier=`<p><a class="waze" href="${maps}" target="_blank">Trajet complet dans Google Maps</a>${milieu.length>3?"<br><small>Seulement 3 étapes sur "+milieu.length+" sont envoyées.</small>":""}</p>`;
   const pts=x.points.map((p,i)=>`<li>${p.nom}<br>${i?`<div class="gps"><a class="waze" href="https://waze.com/ul?ll=${p.c[1]},${p.c[0]}&navigate=yes" target="_blank">Waze</a><a class="waze" href="geo:${p.c[1]},${p.c[0]}?q=${p.c[1]},${p.c[0]}">Roole Map (essai)</a></div>`:""}<small>Coordonnées : ${p.c[1].toFixed(5)}, ${p.c[0].toFixed(5)}</small></li>`).join("");
   const etat=n=>ouverts.has(n)?"open":"";
-  return `<details class="ligne ${x.ka?"":"nat"}" data-n="${x.nom}" ${etat(x.nom)}><summary>${marque}${x.nom}${total}</summary>${texte}${peage}${entier}<details data-n="p${x.nom}" ${etat("p"+x.nom)}><summary>Points à saisir (Waze, Roole Map)</summary><ol>${pts}</ol></details></details>`;
+  return `<details class="ligne ${x.ka?"":"nat"}" data-n="${x.nom}" ${etat(x.nom)}><summary>${marque}${x.nom}${total}<small>Toucher pour ouvrir le trajet</small></summary>${entier}${texte}${peage}<details data-n="p${x.nom}" ${etat("p"+x.nom)}><summary>Points à saisir (Waze, Roole Map)</summary><ol>${pts}</ol></details></details>`;
 }
 async function json(url){
   const r=await fetch(url);
@@ -135,6 +136,24 @@ function trier(liste){
 function joindre(x,y,p,nom){
   return {nom,ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
     points:[...x.points.slice(0,-1),{nom:"Changement de mode",c:p},...y.points.slice(1)]};
+}
+async function sorties(liste){
+  const pts=liste.flatMap(t=>t.points).filter(p=>/autoroute|Changement/.test(p.nom));
+  if(!pts.length) return true;
+  const q="[out:json][timeout:20];("+pts.map(p=>`node[highway=motorway_junction](around:900,${p.c[1]},${p.c[0]});`).join("")+");out;";
+  try{
+    const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:new URLSearchParams({data:q}),signal:AbortSignal.timeout(25000)});
+    if(!r.ok) return false;
+    const noeuds=(await r.json()).elements.filter(n=>n.tags?.ref);
+    const vus=new Set();
+    for(const p of pts){
+      if(vus.has(p)) continue; vus.add(p);
+      const d=n=>Math.hypot(n.lat-p.c[1],(n.lon-p.c[0])*Math.cos(p.c[1]*Math.PI/180))*111000;
+      const n=noeuds.filter(n=>d(n)<900).sort((a,b)=>d(a)-d(b))[0];
+      if(n) p.nom+=` (échangeur n° ${n.tags.ref}${n.tags.name?", "+n.tags.name:""})`;
+    }
+    return true;
+  }catch(e){return false}
 }
 async function lieu(q){
   const d=await json("https://data.geopf.fr/geocodage/search?limit=1&q="+encodeURIComponent(q));
@@ -185,9 +204,28 @@ $("go").addEventListener("click",async()=>{
     const gardes=trier(res);
     let n=0;
     gardes.forEach(t=>{if(t.nom==="Mixte") t.nom="Mixte "+(++n)});
-    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`;calculer();
+    $("etat").textContent="Recherche des numéros de sortie…";
+    const okSorties=await sorties(gardes);
+    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+(okSorties?"":" (numéros de sortie indisponibles, relance plus tard)");calculer();
   }catch(e){$("etat").textContent="Échec du calcul : "+e.message+". Envoie-moi ce message."}
   $("go").disabled=false;
+});
+let tarifs={};
+fetch("peages.json").then(r=>{if(!r.ok) throw 0;return r.json()}).then(d=>{
+  tarifs=d;
+  $("gares").append(...[...new Set(Object.keys(d).flatMap(k=>k.split("|")))].sort().map(n=>new Option(n)));
+}).catch(()=>$("etat").textContent="Fichier peages.json introuvable : envoie-le sur GitHub.");
+$("liste").addEventListener("click",e=>{
+  const k=e.target.dataset.g;
+  if(k===undefined) return;
+  const bloc=e.target.closest("details");
+  const a=bloc.querySelector(".ge").value.trim().toUpperCase(), b=bloc.querySelector(".gs").value.trim().toUpperCase();
+  const p=tarifs[a+"|"+b]??tarifs[b+"|"+a];
+  if(p===undefined){alert("Tarif introuvable entre ces deux gares.");return}
+  const t=trajets[k];
+  t.peage=Math.round(((t.peage||0)+p)*100)/100;
+  t.troncons=(t.troncons||"")+`${a} → ${b} : ${euros(p)}. `;
+  calculer();
 });
 $("tri").addEventListener("change",calculer);
 $("liste").addEventListener("toggle",e=>{
