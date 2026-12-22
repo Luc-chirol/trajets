@@ -38,7 +38,7 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 14</small></p>
+<p><small>Version 15</small></p>
 <p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : HERE, à vérifier.</p>
 <label>Clé API HERE (reste sur ce téléphone)<input id="apikey" type="password" autocomplete="off"></label>
 <p id="conso"></p>
@@ -141,12 +141,12 @@ function joindre(x,y,p,nom){
 const MAX=2000, mois=()=>"here-"+new Date().toISOString().slice(0,7);
 const lire=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
 const ecrire=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const signature=t=>"peage:"+t.trace.filter((c,i,a)=>i%Math.ceil(a.length/12)===0).map(c=>c[0].toFixed(3)+","+c[1].toFixed(3)).join(";")+Math.round(t.kn+t.ka);
+const signature=t=>"peage2:"+t.trace.filter((c,i,a)=>i%Math.ceil(a.length/12)===0).map(c=>c[0].toFixed(3)+","+c[1].toFixed(3)).join(";")+Math.round(t.kn+t.ka);
 async function here(t){
   const g=t.trace, ll=c=>c[1]+","+c[0];
   const p=new URLSearchParams({transportMode:"car",origin:ll(g[0]),destination:ll(g.at(-1)),return:"polyline,summary,tolls","tolls[summaries]":"total",currency:"EUR",apiKey:$("apikey").value.trim()});
   // points de passage le long du tracé IGN pour que HERE suive la même route
-  for(let i=1;i<8;i++) p.append("via",ll(g[Math.floor(i*(g.length-1)/8)])+"!passThrough=true");
+  for(let i=1;i<5;i++) p.append("via",ll(g[Math.floor(i*(g.length-1)/5)])+"!passThrough=true");
   ecrire(mois(),(lire(mois())||0)+2);
   const r=await fetch("https://router.hereapi.com/v8/routes?"+p,{signal:AbortSignal.timeout(25000)});
   if(!r.ok) throw new Error(r.status===401?"clé HERE refusée":r.status===429?"quota HERE atteint":"HERE a répondu "+r.status);
@@ -171,7 +171,7 @@ async function peagesAuto(liste){
         const h=await here(t), ecart=Math.abs(h.km-t.kn-t.ka)/(t.kn+t.ka);
         m={prix:ecart>0.08?null:h.prix,gares:h.gares,
           note:ecart>0.08?"HERE a suivi une route différente ("+h.km.toFixed(0)+" km)"+(h.prix===null?"":", avec "+euros(h.prix)+" de péage"):h.prix===null?"HERE ne donne pas le prix":"Calculé par HERE"};
-        ecrire(k,m);
+        if(m.prix!==null) ecrire(k,m);
       }catch(e){erreur=e.message;m={prix:null,gares:[],note:e.message}}
     }
     t.peage=m.prix;t.note=m.note;t.gares=m.gares;t.cleP=k;
@@ -235,7 +235,7 @@ $("go").addEventListener("click",async()=>{
     const res=[];
     for(const [n,o,sans] of [["Le plus rapide","fastest",false],["Le plus court","shortest",false],["Sans autoroute","fastest",true]])
       res.push(await route(n,a,b,o,sans));
-    const pivots=res[0].sections.flatMap(s=>[{nom:"",c:s.debut},{nom:"",c:s.fin}]).slice(0,6);
+    const pivots=res[0].sections.flatMap(s=>[0,.25,.5,.75,1].map(f=>({nom:"",c:s.trace[Math.round(f*(s.trace.length-1))]}))).slice(0,10);
     let k=0;
     for(const p of pivots){
       $("etat").textContent=`Essai des combinaisons… ${++k}/${pivots.length}`;
@@ -255,7 +255,7 @@ $("go").addEventListener("click",async()=>{
     const erreur=await peagesAuto(gardes);
     conso();
     await numeros(gardes);
-    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+(erreur?" · Péages : "+erreur:"");calculer();
+    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+` · ${res.length} essayés, ${gardes.length} gardés`+(erreur?" · Péages : "+erreur:"");calculer();
   }catch(e){$("etat").textContent="Échec du calcul : "+e.message+". Envoie-moi ce message."}
   $("go").disabled=false;
 });
