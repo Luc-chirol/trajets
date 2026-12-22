@@ -43,8 +43,8 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 18</small></p>
-<p class="avis">Temps et péages : HERE, sans trafic en direct. À vérifier.</p>
+<p><small>Version 19</small></p>
+<p class="avis">Temps : IGN (HERE pour « Sans péage »). Péages : HERE. Sans trafic en direct, à vérifier.</p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
 <label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
@@ -132,14 +132,14 @@ async function json(url){
   return r.json();
 }
 const coutBase=t=>{const [prix,cn,ca]=ids.map(i=>+$(i).value||0);return (t.kn*cn+t.ka*ca)/100*prix};
-const domine=(x,y)=>y.here&&y.min<=x.min&&coutBase(y)<=coutBase(x)&&y!==x;
-const proche=(x,y)=>Math.abs(x.min-y.min)<5&&Math.abs(x.ka-y.ka)<8&&Math.abs(x.kn-y.kn)<8;
-function trier(liste){
+const proche=(x,y)=>Math.abs(x.min-y.min)<3&&Math.abs(x.ka-y.ka)<5&&Math.abs(x.kn-y.kn)<5;
+function trier(liste,max){
   const u=[];
   for(const t of liste) if(!u.some(x=>proche(x,t))) u.push(t);
-  const r=u.filter(x=>!u.some(y=>domine(x,y))).sort((a,b)=>a.min-b.min);
-  if(r.length<=8) return r;
-  return [0,1,2,3,4,5,6,7].map(i=>r[Math.round(i*(r.length-1)/7)]);
+  // d'abord le plus rapide, puis les plus économes par minute perdue
+  const vite=Math.min(...u.map(t=>t.min)), note=t=>coutBase(t)+.2*(t.min-vite);
+  const premier=u.find(t=>t.min===vite);
+  return [premier,...u.filter(t=>t!==premier).sort((a,b)=>note(a)-note(b))].slice(0,max);
 }
 function joindre(x,y,p,nom){
   return {nom,trace:[...x.trace,...y.trace],sections:[...x.sections,...y.sections].map(s=>({...s})),ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
@@ -209,7 +209,6 @@ async function peagesAuto(liste){
         if(m.prix!==null) ecrire(k,m);
       }catch(e){erreur=e.message;m={prix:null,gares:[],note:e.message}}
     }
-    if(m.min) t.min=m.min; else t.note2="Temps estimé par l’IGN";
     t.peage=t.ka?m.prix:0;t.note=m.note;t.gares=m.gares;t.cleP=k;
   }
   return erreur;
@@ -272,9 +271,14 @@ async function lieu(q){
   if(!d.features?.length) throw new Error("lieu introuvable : "+q);
   return {c:d.features[0].geometry.coordinates,nom:d.features[0].properties.label};
 }
-async function route(nom,a,b,opt,sans){
+function guides(libre,a,b){
+  const pres=c=>libre.reduce((best,p,i)=>Math.hypot(p[0]-c[0],p[1]-c[1])<Math.hypot(libre[best][0]-c[0],libre[best][1]-c[1])?i:best,0);
+  const i=pres(a.c), j=pres(b.c);
+  return j>i?[1,2,3].map(n=>libre[i+Math.round(n*(j-i)/4)]):[];
+}
+async function route(nom,a,b,opt,via){
   const p=new URLSearchParams({resource:"bdtopo-osrm",start:a.c.join(),end:b.c.join(),profile:"car",optimization:opt,getSteps:"true",geometryFormat:"geojson",distanceUnit:"kilometer",timeUnit:"minute"});
-  if(sans) p.set("constraints",JSON.stringify({constraintType:"banned",key:"wayType",operator:"=",value:"autoroute"}));
+  if(via?.length) p.set("intermediates",via.map(c=>c.join()).join("|"));
   const d=await json("https://data.geopf.fr/navigation/itineraire?"+p);
   let ka=0, trou=1e9, cur=null;
   const points=[{nom:"Départ : "+a.nom,c:a.c}], sections=[];
@@ -302,25 +306,25 @@ $("go").addEventListener("click",async()=>{
   try{
     const a=await lieu($("depart").value), b=await lieu($("arrivee").value);
     const res=[];
-    for(const [n,o,sans] of [["Le plus rapide","fastest",false],["Le plus court","shortest",false]])
-      res.push(await route(n,a,b,o,sans));
-    let pivots=[], alerte="", k=0;
+    for(const [n,o] of [["Le plus rapide","fastest"],["Le plus court","shortest"]])
+      res.push(await route(n,a,b,o));
+    let pivots=[], alerte="", k=0, sp=null;
+    try{sp=await sansPeage(a,b)}catch(e){}
+    if(!sp) alerte="trajet sans péage indisponible (clé ou quota)";
     try{pivots=await echangeurs(res[0])}catch(e){alerte=e.message}
     for(const p of pivots){
       $("etat").textContent=`Essai des sorties et entrées… ${++k}/${pivots.length}`;
       try{
         const m={nom:p.nom,c:p.c};
-        const x=p.sortie?await route("",a,m,"fastest",false):await sansPeage(a,m), y=p.sortie?await sansPeage(m,b):await route("",m,b,"fastest",false);
-        if(!x||!y) continue;
+        const x=await route("",a,m,"fastest",!p.sortie&&sp?guides(sp.trace,a,m):null), y=await route("",m,b,"fastest",p.sortie&&sp?guides(sp.trace,m,b):null);
         const t=joindre(x,y,p.c,(p.sortie?"Sortir plus tôt : ":"Entrer plus tard : ")+p.nom);
         t.points=t.points.map(q=>q.nom==="Changement de mode"?{nom:p.nom,c:p.c}:q);
         if(t.kn+t.ka<1.4*(res[0].kn+res[0].ka)) res.push(t);
       }catch(e){}
       await new Promise(f=>setTimeout(f,250));
     }
-    const gardes=trier(res);
-    try{const sp=await sansPeage(a,b);if(sp){gardes.push(sp)}else alerte="trajet sans péage indisponible (clé ou quota)"}catch(e){alerte="trajet sans péage indisponible"}
-
+    const gardes=trier(res,sp?5:6);
+    if(sp) gardes.push(sp);
     $("etat").textContent="Recherche des péages…";
     const erreur=await peagesAuto(gardes);
     conso();
