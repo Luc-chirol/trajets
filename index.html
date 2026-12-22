@@ -38,8 +38,8 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 9</small></p>
-<p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : saisis-les, ou choisis les gares (APRR, Cofiroute, quelques liaisons Escota, tarifs au 01/02/2026). <strong>ASF et AREA manquent.</strong></p>
+<p><small>Version 10</small></p>
+<p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : saisis-les, ou choisis les gares (APRR, Cofiroute, quelques liaisons Escota : février 2026 ; ASF : juin 2026). <strong>AREA manque.</strong></p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
 <label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
@@ -211,7 +211,7 @@ $("go").addEventListener("click",async()=>{
   $("go").disabled=false;
 });
 let tarifs={};
-fetch("peages.json").then(r=>{if(!r.ok) throw 0;return r.json()}).then(d=>{
+fetch("peages.json?v=10").then(r=>{if(!r.ok) throw 0;return r.json()}).then(d=>{
   tarifs=d;
   $("gares").append(...[...new Set(Object.keys(d).flatMap(k=>k.split("|")))].sort().map(n=>new Option(n)));
 }).catch(()=>$("etat").textContent="Fichier peages.json introuvable : envoie-le sur GitHub.");
