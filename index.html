@@ -38,15 +38,15 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 13</small></p>
+<p><small>Version 14</small></p>
 <p class="avis">Distances et durées : IGN, sans trafic en direct. Péages : HERE, à vérifier.</p>
+<label>Clé API HERE (reste sur ce téléphone)<input id="apikey" type="password" autocomplete="off"></label>
+<p id="conso"></p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
 <label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
 <details>
 <summary>Réglages</summary>
-<label>Clé API HERE (reste sur ce téléphone)<input id="apikey" type="password" autocomplete="off"></label>
-<p id="conso"></p>
 <label>Carburant (€/L)<input id="prix" type="number" step="0.01" min="0" value="1.90"></label>
 <label>Consommation nationale (L/100 km)<input id="cn" type="number" step="0.1" min="0" value="4.4"></label>
 <label>Consommation autoroute (L/100 km)<input id="ca" type="number" step="0.1" min="0" value="5.4"></label>
