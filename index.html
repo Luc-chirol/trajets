@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trajets : autoroute ou nationale</title>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--fond:#eef1f4;--carte:#fff;--texte:#14202b;--auto:#1256a8;--nat:#0a6b3d;--bord:#c9d2da;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--fond:#101820;--carte:#1a2530;--texte:#eef3f7;--bord:#344554;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--fond);color:var(--texte);font:16px/1.45 Overpass,system-ui,sans-serif}
+main{max-width:520px;margin:auto}
+h1{font-size:1.6rem;margin:0 0 12px}h2{font-size:1.1rem;margin:24px 0 8px}
+label{display:block;margin:8px 0}
+input{width:100%;padding:10px;font:inherit;border:1px solid var(--bord);border-radius:6px;background:var(--carte);color:var(--texte)}
+summary{cursor:pointer;font-weight:700;margin:12px 0}
+.panneau{background:var(--auto);color:#fff;border-radius:10px;padding:14px;margin:8px 0;box-shadow:inset 0 0 0 3px var(--auto),inset 0 0 0 5px #fff}
+.panneau.nat{background:var(--nat);box-shadow:inset 0 0 0 3px var(--nat),inset 0 0 0 5px #fff}
+.panneau b{display:block;font-size:1.5rem;font-weight:800}
+.ligne{background:var(--carte);border-left:8px solid var(--auto);border-radius:6px;padding:10px 12px;margin:8px 0}
+.ligne.nat{border-color:var(--nat)}
+.avis{border:2px dashed var(--bord);padding:8px 12px;border-radius:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>Autoroute ou nationale ?</h1>
+<p class="avis">Version d’essai : les distances, durées et péages ci-dessous sont <strong>inventés</strong>.</p>
+<label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
+<label>Arrivée<input id="arrivee" value="Chabreloche"></label>
+<details>
+<summary>Réglages</summary>
+<label>Carburant (€/L)<input id="prix" type="number" step="0.01" min="0" value="1.90"></label>
+<label>Consommation nationale (L/100 km)<input id="cn" type="number" step="0.1" min="0" value="4.4"></label>
+<label>Consommation autoroute (L/100 km)<input id="ca" type="number" step="0.1" min="0" value="5.4"></label>
+<label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
+</details>
+<div id="synthese"></div>
+<h2>Tous les trajets</h2>
+<div id="liste"></div>
+</main>
+<script>
+// Exemples fictifs : km nationale, km autoroute, minutes, péage en euros
+const trajets=[
+ {nom:"Surtout autoroute",kn:25,ka:125,min:105,peage:13.5},
+ {nom:"Mixte",kn:70,ka:70,min:120,peage:6},
+ {nom:"Sans autoroute",kn:135,ka:0,min:150,peage:0}
+];
+const ids=["prix","cn","ca","seuil"];
+const $=id=>document.getElementById(id);
+const euros=v=>v.toFixed(2).replace(".",",")+" €";
+const duree=m=>Math.floor(m/60)+" h "+String(m%60).padStart(2,"0");
+try{ids.forEach(i=>{const v=localStorage.getItem(i);if(v!==null)$(i).value=v})}catch(e){}
+
+function carte(titre,t){
+  return `<div class="panneau ${t.ka?"":"nat"}">${titre}<b>${t.nom}</b>${euros(t.cout)}, ${duree(t.min)}</div>`;
+}
+function calculer(){
+  const [prix,cn,ca,seuil]=ids.map(i=>Math.max(0,parseFloat($(i).value)||0));
+  const r=trajets.map(t=>({...t,cout:(t.kn*cn+t.ka*ca)/100*prix+t.peage}));
+  const eco=[...r].sort((a,b)=>a.cout-b.cout||a.min-b.min)[0];
+  const vite=[...r].sort((a,b)=>a.min-b.min||a.cout-b.cout)[0];
+  // Conseillé : le meilleur total quand chaque minute vaut au plus le seuil
+  const conseil=[...r].sort((a,b)=>(a.cout+seuil*a.min)-(b.cout+seuil*b.min))[0];
+  $("synthese").innerHTML=
+    (eco===vite?carte("Meilleur choix : le moins cher et le plus rapide",eco)
+      :carte("Le moins cher",eco)+carte("Le plus rapide",vite))
+    +`<p><strong>Conseillé avec ton seuil : ${conseil.nom}</strong></p>`;
+  $("liste").innerHTML=r.sort((a,b)=>a.cout-b.cout).map(t=>{
+    const gain=eco.min-t.min, sup=t.cout-eco.cout;
+    const info=t===eco?"Référence : le moins cher"
+      :gain>0?`+${euros(sup)} pour ${gain} min gagnées, soit ${euros(sup/gain)} par minute`
+      :`+${euros(sup)} sans gagner de temps`;
+    return `<div class="ligne ${t.ka?"":"nat"}"><strong>${t.nom}</strong><br>${euros(t.cout)}, ${duree(t.min)}<br><small>${info}</small></div>`;
+  }).join("");
+}
+ids.forEach(i=>$(i).addEventListener("input",()=>{
+  try{localStorage.setItem(i,$(i).value)}catch(e){}
+  calculer();
+}));
+calculer();
+</script>
+</body>
+</html>
