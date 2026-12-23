@@ -43,8 +43,8 @@ button,a.waze{display:inline-block;padding:10px 14px;border:0;border-radius:6px;
 <body>
 <main>
 <h1>Autoroute ou nationale ?</h1>
-<p><small>Version 20</small></p>
-<p class="avis">Temps : IGN. Péages : HERE. Sans trafic en direct, à vérifier.</p>
+<p><small>Version 21</small></p>
+<p class="avis">Temps : HERE. Péages : HERE. Sans trafic en direct, à vérifier.</p>
 <label>Départ<input id="depart" value="Saint-Sorlin-en-Bugey"></label>
 <label>Arrivée<input id="arrivee" value="Chabreloche"></label>
 <label>Maximum par minute gagnée (€)<input id="seuil" type="number" step="0.01" min="0" value="0.20"></label>
@@ -140,7 +140,12 @@ function trier(liste,max){
   // d'abord le plus rapide, puis les plus économes par minute perdue
   const vite=Math.min(...u.map(t=>t.min)), note=t=>coutBase(t)+.2*(t.min-vite);
   const premier=u.find(t=>t.min===vite);
-  return [premier,...u.filter(t=>t!==premier).sort((a,b)=>note(a)-note(b))].slice(0,max);
+  const r=[premier,...u.filter(t=>t!==premier).sort((a,b)=>note(a)-note(b))].slice(0,max);
+  for(const t of [...liste].sort((a,b)=>note(a)-note(b))){
+    if(r.length>=max) break;
+    if(!r.some(x=>Math.abs(x.min-t.min)<1&&Math.abs(x.kn+x.ka-t.kn-t.ka)<1)) r.push(t);
+  }
+  return r;
 }
 function joindre(x,y,p,nom){
   return {nom,trace:[...x.trace,...y.trace],sections:[...x.sections,...y.sections].map(s=>({...s})),ka:x.ka+y.ka,kn:x.kn+y.kn,min:x.min+y.min,peage:null,
@@ -210,6 +215,7 @@ async function peagesAuto(liste){
         if(m.prix!==null) ecrire(k,m);
       }catch(e){erreur=e.message;m={prix:null,gares:[],note:e.message}}
     }
+    if(m.min) t.min=m.min; else t.note=(t.note||"")+" Temps IGN.";
     t.peage=t.ka?m.prix:0;t.note=m.note;t.gares=m.gares;t.cleP=k;
   }
   return erreur;
@@ -313,19 +319,28 @@ $("go").addEventListener("click",async()=>{
     let pivots=[], alerte="", k=0, sp=null;
     try{sp=await sansPeage(a,b)}catch(e){}
     if(!sp) alerte="trajet sans péage indisponible (clé ou quota)";
-    try{pivots=await echangeurs(res[0])}catch(e){alerte=e.message}
+    const axe=res[0].sections.flatMap(x=>x.trace), trace=axe.length?axe:res[0].trace;
+    for(const f of [.15,.3,.5,.7,.85]){
+      const c=trace[Math.round(f*(trace.length-1))];
+      try{
+        const d=await json(`https://data.geopf.fr/geocodage/reverse?lon=${c[0]}&lat=${c[1]}&limit=1`);
+        const v=d.features?.[0], nom=v?.properties?.city||v?.properties?.label;
+        if(v&&!pivots.some(p=>p.nom===nom)) pivots.push({nom,c:v.geometry.coordinates});
+      }catch(e){alerte+=" commune introuvable ("+e.message+")"}
+      await new Promise(r=>setTimeout(r,250));
+    }
     let echecs=0, motif="";
     for(const p of pivots){
-      $("etat").textContent=`Essai des sorties et entrées… ${++k}/${pivots.length}`;
-      for(const guide of [false,true]){
+      $("etat").textContent=`Essai des trajets mixtes… ${++k}/${pivots.length}`;
+      for(const [avant,guide] of [[false,false],[false,true],[true,false],[true,true]]){
         if(guide&&!sp) continue;
         try{
           const m={nom:p.nom,c:p.c};
           // portion hors trajet rapide : nationale, ou guidée par le parcours sans péage
-          const avant=!p.sortie, lent=(d,f)=>guide?route("",d,f,"fastest",guides(sp.trace,d,f)):route("",d,f,"fastest",null,true);
+          const lent=(d,f)=>guide?route("",d,f,"fastest",guides(sp.trace,d,f)):route("",d,f,"fastest",null,true);
           const x=avant?await lent(a,m):await route("",a,m,"fastest");
           const y=avant?await route("",m,b,"fastest"):await lent(m,b);
-          const t=joindre(x,y,p.c,(avant?"Entrer plus tard : ":"Sortir plus tôt : ")+p.nom);
+          const t=joindre(x,y,p.c,(avant?"Entrer plus tard, vers ":"Sortir plus tôt, vers ")+p.nom);
           t.points=t.points.map(q=>q.nom==="Changement de mode"?{nom:p.nom,c:p.c}:q);
           if(t.kn+t.ka<1.6*(res[0].kn+res[0].ka)) res.push(t);
         }catch(e){echecs++;motif=e.message}
@@ -333,13 +348,6 @@ $("go").addEventListener("click",async()=>{
       }
     }
     if(echecs) alerte+=` ${echecs} essais en échec (${motif})`;
-    // temps IGN aussi pour le trajet sans péage
-    if(sp){
-      try{
-        const t=await route("Sans péage",a,b,"fastest",[1,2,3,4,5].map(n=>sp.trace[Math.floor(n*(sp.trace.length-1)/6)]));
-        sp={...sp,min:t.min,km:t.kn+t.ka,kn:t.kn,ka:t.ka};
-      }catch(e){alerte+=" temps sans péage : HERE"}
-    }
     const gardes=trier(res,sp?5:6);
     if(sp) gardes.push(sp);
     // noms uniques, sinon deux trajets se confondraient à l'affichage
@@ -349,7 +357,7 @@ $("go").addEventListener("click",async()=>{
     const erreur=await peagesAuto(gardes);
     conso();
     await numeros(gardes);
-    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+` · ${pivots.length} sorties/entrées, ${res.length} essayés, ${gardes.length} gardés`+(alerte?" · "+alerte:"")+(erreur?" · Péages : "+erreur:"");calculer();
+    trajets=gardes;$("etat").textContent=`${a.nom} → ${b.nom}`+` · ${pivots.length} communes, ${res.length} essayés, ${gardes.length} gardés`+(alerte?" · "+alerte:"")+(erreur?" · Péages : "+erreur:"");calculer();
   }catch(e){$("etat").textContent="Échec du calcul : "+e.message+". Envoie-moi ce message."}
   $("go").disabled=false;
 });
